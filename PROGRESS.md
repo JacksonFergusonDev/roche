@@ -18,7 +18,7 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 ## Unresolved
 
-- Notifications are refused for the ad hoc signed bundle on macOS 27.2.1. See [notifications](engineering/notifications.md). Needs the user to check System Settings › Notifications.
+- Notification action buttons (Quit, Reveal, Show details, Snooze) haven't been clicked through yet. Notifications themselves deliver since the user allowed them in System Settings; see [notifications](engineering/notifications.md).
 - Thrashing defaults come from a calm baseline only; a real thrashing episode is still needed. See [thresholds](engineering/decisions/thresholds.md).
 - Without Full Disk Access, about 850 container caches and the Trash can't be sized; they're reported as unreadable.
 - This Mac has 18 GB free on a 995 GB disk, under SPEC.md's floor (the larger of 10 GB and 5%), so Roche raises a disk alert as soon as it starts.
