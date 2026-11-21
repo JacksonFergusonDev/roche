@@ -1,0 +1,198 @@
+import Foundation
+import Testing
+
+@testable import RocheCore
+
+@Suite struct GrowthReportTests {
+    let home = "/Users/test"
+
+    @Test func ranksBucketsByGrowthUsingEarliestAndLatestInWindow() {
+        let sizes = [
+            BucketSize(time: 0, path: "\(home)/Downloads", bytes: 10, status: .ok),
+            BucketSize(time: 3000, path: "\(home)/Downloads", bytes: 15, status: .ok),
+            BucketSize(time: 3600, path: "\(home)/Downloads", bytes: 30, status: .ok),
+            BucketSize(time: 100, path: "\(home)/Library/Caches", bytes: 100, status: .unreadable),
+            BucketSize(time: 3500, path: "\(home)/Library/Caches", bytes: 150, status: .ok),
+            BucketSize(time: 200, path: "\(home)/.Trash", bytes: 50, status: .ok),
+            BucketSize(time: 3400, path: "\(home)/.Trash", bytes: 0, status: .ok),
+        ]
+        let disk = [
+            DiskSample(time: 0, availableBytes: 1000, importantAvailableBytes: 1000, totalBytes: 5000),
+            DiskSample(time: 3600, availableBytes: 900, importantAvailableBytes: 900, totalBytes: 5000),
+        ]
+        let report = GrowthReport.compute(window: 3600, now: 3600, sizes: sizes, disk: disk)
+        #expect(report.buckets.map(\.path) == ["\(home)/Library/Caches", "\(home)/Downloads", "\(home)/.Trash"])
+        #expect(report.buckets.map(\.change) == [50, 20, -50])
+        #expect(report.explained == 70)
+        #expect(report.freeDrop == 100)
+        #expect(report.unreadable == ["\(home)/Library/Caches"])
+    }
+
+    @Test func nestedBucketsAreNotCountedTwice() {
+        let outer = BucketGrowth(path: "/a", startBytes: 0, endBytes: 100)
+        let inner = BucketGrowth(path: "/a/b", startBytes: 0, endBytes: 90)
+        #expect(GrowthReport.removingNested([outer, inner]).map(\.path) == ["/a/b"])
+        let smallInner = BucketGrowth(path: "/a/b", startBytes: 0, endBytes: 10)
+        #expect(GrowthReport.removingNested([outer, smallInner]).map(\.path) == ["/a"])
+    }
+
+    @Test func bestWindowPrefersTheShortestThatExplainsTheDrop() {
+        // 20 GB written in the last hour; nothing before.
+        let sizes = [
+            BucketSize(time: 0, path: "/d", bytes: 0, status: .ok),
+            BucketSize(time: 82_800, path: "/d", bytes: 0, status: .ok),
+            BucketSize(time: 86_400, path: "/d", bytes: 20, status: .ok),
+        ]
+        let disk = [
+            DiskSample(time: 0, availableBytes: 100, importantAvailableBytes: 100, totalBytes: 500),
+            DiskSample(time: 82_800, availableBytes: 100, importantAvailableBytes: 100, totalBytes: 500),
+            DiskSample(time: 86_400, availableBytes: 80, importantAvailableBytes: 80, totalBytes: 500),
+        ]
+        #expect(GrowthReport.best(now: 86_400, sizes: sizes, disk: disk).window == 3600)
+    }
+
+    @Test(arguments: [
+        ("/Users/x/Library/Developer/CoreSimulator", "CoreSimulator"),
+        ("/Users/x/Downloads", "Downloads"),
+        ("/Users/x/code/app/node_modules", "app/node_modules"),
+        ("/Users/x/Library/Caches/com.apple.Safari", "Caches/com.apple.Safari"),
+        ("/Users/x/.cargo/registry", ".cargo/registry"),
+        ("/Users/x/.Trash", "x/.Trash"),
+    ])
+    func displayNames(path: String, name: String) {
+        #expect(BucketNaming.displayName(path) == name)
+    }
+
+    @Test func homeAbbreviation() {
+        #expect(BucketNaming.abbreviate("/Users/x/Downloads", home: "/Users/x") == "~/Downloads")
+        #expect(BucketNaming.abbreviate("/Library/Caches", home: "/Users/x") == "/Library/Caches")
+        #expect(BucketNaming.expand("~/Downloads", home: "/Users/x") == "/Users/x/Downloads")
+    }
+}
+
+@Suite struct MessageTests {
+    let gib: UInt64 = 1 << 30
+
+    func app(_ name: String, _ gb: Double, up hour: Double? = nil, bundle: Bool = true) -> AlertApp {
+        AlertApp(
+            group: AppGroup(
+                key: name, name: name, bundlePath: bundle ? "/Applications/\(name).app" : nil,
+                footprintBytes: UInt64(gb * Double(gib)), processCount: 1, largestPID: 1),
+            growth: hour.map { AppGrowth(change15m: nil, change60m: Int64($0 * Double(gib))) })
+    }
+
+    @Test func thrashingMessageMatchesTheSpecExample() {
+        let alert = ThrashingAlert(
+            time: 0, episodeStart: 0, pressure: .warning, swapRate: 50 * MB, physicalBytes: 16 * gib,
+            apps: [app("Google Chrome", 9.1, up: 3.4), app("Xcode", 6.2, up: 0.1), app("Slack", 1.8)],
+            topAppQuittable: true)
+        let message = MessageWriter().message(for: alert)
+        #expect(message.title == "Your Mac is short on memory")
+        #expect(
+            message.body
+                == "macOS is swapping heavily, which is why things feel slow. Google Chrome 9.1 GB (up 3.4 GB in the last hour), Xcode 6.2 GB, Slack 1.8 GB."
+        )
+        #expect(message.actionTitles == ["Quit Google Chrome", "Show details", "Snooze 1 hour"])
+        #expect(message.actions[0] == .quit(name: "Google Chrome", bundlePath: "/Applications/Google Chrome.app"))
+    }
+
+    @Test func aTopProcessThatCannotBeQuitOffersTheActivityMonitor() {
+        let alert = ThrashingAlert(
+            time: 0, episodeStart: 0, pressure: .critical, swapRate: 50 * MB, physicalBytes: 16 * gib,
+            apps: [app("node", 12, bundle: false)], topAppQuittable: false)
+        let message = MessageWriter(activityMonitorName: "NeoHtop").message(for: alert)
+        #expect(
+            message.body == "macOS is out of memory and swapping heavily, which is why things feel slow. node 12 GB.")
+        #expect(message.actionTitles == ["Open NeoHtop", "Show details", "Snooze 1 hour"])
+    }
+
+    @Test func reminderSaysHowLong() {
+        let alert = ThrashingAlert(
+            time: 900, episodeStart: 0, pressure: .warning, swapRate: 50 * MB, physicalBytes: 16 * gib,
+            apps: [app("Xcode", 6.2)], topAppQuittable: true, isReminder: true)
+        #expect(MessageWriter().message(for: alert).body == "Still swapping heavily after 15 minutes. Xcode 6.2 GB.")
+    }
+
+    @Test func diskForecastMessage() {
+        let alert = DiskAlert(
+            time: 0, reason: .forecast,
+            forecast: DiskForecast(
+                time: 0, availableBytes: 14_000_000_000, totalBytes: 500_000_000_000, longSlope: -21e9 / 3600,
+                shortSlope: nil),
+            growth: GrowthReport(
+                window: 3 * 3600,
+                buckets: [
+                    BucketGrowth(
+                        path: "/Users/x/Library/Developer/CoreSimulator", startBytes: 0, endBytes: 14_000_000_000),
+                    BucketGrowth(path: "/Users/x/Downloads", startBytes: 0, endBytes: 5_100_000_000),
+                    BucketGrowth(path: "/Users/x/.Trash", startBytes: 100, endBytes: 0),
+                ], freeDrop: 21_000_000_000),
+            snapshotCount: 0)
+        let message = MessageWriter().message(for: alert)
+        #expect(message.title == "Your disk will be full in about 40 minutes")
+        #expect(
+            message.body
+                == "14 GB free, falling about 21 GB an hour. Free space fell 21 GB in the last 3 hours. Most of it: CoreSimulator +14 GB, Downloads +5.1 GB."
+        )
+        #expect(message.actionTitles == ["Reveal CoreSimulator", "Show details", "Snooze 1 hour"])
+    }
+
+    @Test func diskFloorMessageMentionsSnapshots() {
+        let alert = DiskAlert(
+            time: 0, reason: .floor,
+            forecast: DiskForecast(
+                time: 0, availableBytes: 6_200_000_000, totalBytes: 500_000_000_000, longSlope: nil, shortSlope: nil),
+            snapshotCount: 3)
+        let message = MessageWriter().message(for: alert)
+        #expect(message.title == "Your disk is almost full (6.2 GB left)")
+        #expect(
+            message.body
+                == "6.2 GB free of 500 GB. Time Machine holds 3 local snapshots, which can keep deleted files' space in use."
+        )
+        #expect(message.actionTitles == ["Show details", "Snooze 1 hour"])
+    }
+}
+
+@Suite struct EnginePolicyTests {
+    func memory(_ t: Double, swap: Double, pressure: PressureLevel = .warning) -> MemorySample {
+        MemorySample(time: t, pressure: pressure, swapInRate: swap, swapOutRate: 0)
+    }
+
+    @Test func snoozeSilencesThenRemindersResume() {
+        var engine = MonitorEngine()
+        engine.snooze(.thrashing, until: 600)
+        var alerts: [Alert] = []
+        for t in stride(from: 0.0, to: 1800, by: 5) { alerts += engine.ingest(memory(t, swap: 80 * MB)) }
+        // Snoozed until 600, then one alert; then a reminder 15 minutes later.
+        #expect(alerts.map(\.time) == [600, 1500])
+    }
+
+    @Test func newEpisodeNotifiesAgain() {
+        var engine = MonitorEngine()
+        var alerts: [Alert] = []
+        for t in stride(from: 0.0, to: 120, by: 5) { alerts += engine.ingest(memory(t, swap: 80 * MB)) }
+        for t in stride(from: 120.0, to: 600, by: 5) { alerts += engine.ingest(memory(t, swap: 0, pressure: .normal)) }
+        #expect(engine.thrashing.state != .thrashing)
+        for t in stride(from: 600.0, to: 700, by: 5) { alerts += engine.ingest(memory(t, swap: 80 * MB)) }
+        #expect(alerts.count == 2)
+    }
+
+    @Test func settingsChangesReachTheDetectors() {
+        var engine = MonitorEngine()
+        var settings = RocheSettings()
+        settings.thrashing.swapRate = 500 * MB
+        engine.settings = settings
+        var alerts: [Alert] = []
+        for t in stride(from: 0.0, to: 300, by: 5) { alerts += engine.ingest(memory(t, swap: 80 * MB)) }
+        #expect(alerts.isEmpty)
+    }
+
+    @Test func settingsDecodeFillsMissingFields() throws {
+        let settings = RocheSettings.decode(Data(#"{"activityMonitorBundleID":"com.apple.ActivityMonitor"}"#.utf8))
+        #expect(settings.activityMonitorBundleID == "com.apple.ActivityMonitor")
+        #expect(settings.thrashing == ThrashingThresholds())
+        #expect(RocheSettings.decode(Data("garbage".utf8)) == RocheSettings())
+        let roundTrip = RocheSettings.decode(try JSONEncoder().encode(RocheSettings()))
+        #expect(roundTrip == RocheSettings())
+    }
+}

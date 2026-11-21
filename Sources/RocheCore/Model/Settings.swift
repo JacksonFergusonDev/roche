@@ -1,0 +1,93 @@
+import Foundation
+
+/// Every tunable threshold, with SPEC.md's defaults. Stored by the app as JSON in user defaults.
+public struct RocheSettings: Codable, Sendable, Equatable {
+    public var thrashing = ThrashingThresholds()
+    public var disk = DiskThresholds()
+    /// Directories sized hourly whether or not FSEvents reports activity. `~` expands to the home folder;
+    /// a `*` component matches any single directory name.
+    public var watchlist: [String] = RocheSettings.defaultWatchlist
+    /// The activity monitor app opened when the top memory user can't be quit gracefully.
+    public var activityMonitorBundleID = "com.neohtop.dev"
+    public var snoozeDuration: TimeInterval = 3600
+
+    public init() {}
+
+    public static let fallbackActivityMonitorBundleID = "com.apple.ActivityMonitor"
+
+    public static let defaultWatchlist = [
+        "~/Library/Caches",
+        "~/Library/Developer/Xcode/DerivedData",
+        "~/Library/Developer/CoreSimulator",
+        "~/Library/Containers/com.docker.docker",
+        "~/Library/Application Support/MobileSync/Backup",
+        "~/Downloads",
+        "~/.Trash",
+        "~/Library/Containers/*/Data/Library/Caches",
+        "brew:cache",
+        "~/.cache",
+        "~/Library/Caches/pnpm",
+        "~/.npm",
+        "~/.cargo/registry",
+        "~/Library/Caches/uv",
+    ]
+
+    /// Decodes settings, filling any field missing from older saved settings with its default.
+    public static func decode(_ data: Data) -> RocheSettings {
+        (try? JSONDecoder().decode(RocheSettings.self, from: data)) ?? RocheSettings()
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let defaults = RocheSettings()
+        thrashing = (try? container.decode(ThrashingThresholds.self, forKey: .thrashing)) ?? defaults.thrashing
+        disk = (try? container.decode(DiskThresholds.self, forKey: .disk)) ?? defaults.disk
+        watchlist = (try? container.decode([String].self, forKey: .watchlist)) ?? defaults.watchlist
+        activityMonitorBundleID =
+            (try? container.decode(String.self, forKey: .activityMonitorBundleID)) ?? defaults.activityMonitorBundleID
+        snoozeDuration = (try? container.decode(TimeInterval.self, forKey: .snoozeDuration)) ?? defaults.snoozeDuration
+    }
+}
+
+public struct ThrashingThresholds: Codable, Sendable, Equatable {
+    /// Combined swap-in and swap-out traffic, bytes per second, averaged over `window`.
+    /// SPEC.md started at 20 MB/s; see engineering/decisions/thresholds.md for why the default is 40.
+    public var swapRate: Double = 40 * 1024 * 1024
+    public var window: TimeInterval = 45
+    /// Critical pressure held this long counts as thrashing whatever the swap rate.
+    public var criticalDuration: TimeInterval = 30
+    /// Calm conditions must hold this long to end an episode.
+    public var exitDuration: TimeInterval = 180
+    /// Swap traffic must stay below this fraction of `swapRate` to count as calm.
+    public var exitFraction: Double = 0.25
+    /// Re-notify when an episode lasts this long after the last notification.
+    public var renotifyAfter: TimeInterval = 15 * 60
+    /// Minimum gap before re-notifying because the top app changed, so two close apps don't ping-pong.
+    public var offenderChangeGap: TimeInterval = 5 * 60
+    /// Calm conditions must hold this long before `elevated` drops back to `calm`, so the menu icon doesn't flicker.
+    public var elevatedHold: TimeInterval = 60
+
+    public init() {}
+}
+
+public struct DiskThresholds: Codable, Sendable, Equatable {
+    /// Alert when time to full is under this and free space is under `forecastFreeFraction` of the disk.
+    public var forecastHorizon: TimeInterval = 2 * 3600
+    public var forecastFreeFraction: Double = 0.25
+    /// Alert when time to full is under this, whatever the free fraction.
+    public var urgentHorizon: TimeInterval = 20 * 60
+    /// The fixed floor: the larger of these two.
+    public var floorBytes: UInt64 = 10_000_000_000
+    public var floorFraction: Double = 0.05
+    /// Free space must be above the floor and not falling this long to clear an alert.
+    public var clearDuration: TimeInterval = 30 * 60
+    /// Minimum gap between repeat notifications for the same reason (time to full halving, a lower floor).
+    /// Escalating to a stronger reason always notifies.
+    public var renotifyGap: TimeInterval = 5 * 60
+
+    public init() {}
+
+    public func floor(totalBytes: UInt64) -> UInt64 {
+        max(floorBytes, UInt64(Double(totalBytes) * floorFraction))
+    }
+}

@@ -2,10 +2,15 @@ import ArgumentParser
 import RocheCore
 
 @main
-struct RocheCtl: ParsableCommand {
+struct RocheCtl: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "rochectl",
         abstract: "Inspect Roche's samplers, database and detectors.",
-        subcommands: []
+        subcommands: [Sample.self, Status.self, Memory.self, Replay.self, Record.self, Prune.self, DBPath.self]
     )
+}
+
+struct OutputOptions: ParsableArguments {
+    @Flag(help: "Print JSON instead of text. Stdout then holds only the JSON payload.")
+    var json = false
 }

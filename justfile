@@ -84,3 +84,7 @@ ci: sync fmt-check lint test bundle
 
 alias fmt := format
 alias check := ci
+
+# Regenerate the synthetic detector fixtures
+fixtures:
+    {{ script_python }} make_fixtures.py
