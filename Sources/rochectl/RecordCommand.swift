@@ -9,6 +9,7 @@ struct Record: AsyncParsableCommand {
             "Samples follow the app's schedule: memory every 5 s, apps every 60 s (10 s under pressure), disk every 60 s."
     )
 
+    @OptionGroup var output: OutputOptions
     @Option(help: "How long to record, for example 10m or 1h.")
     var duration = "10m"
     @Option(help: "The fixture file to write.")
@@ -59,6 +60,10 @@ struct Record: AsyncParsableCommand {
                 count += 1
             }
         }
-        Output.note("Wrote \(count) records.")
+        if output.json {
+            try Output.json(["path": url.path, "records": String(count), "duration": duration])
+        } else {
+            Output.note("Wrote \(count) records.")
+        }
     }
 }

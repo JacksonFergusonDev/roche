@@ -33,6 +33,7 @@ actor Monitor {
     private var engine: MonitorEngine
     private var previousReading: MemoryReading?
     private var lastAppSample: TimeInterval?
+    private var lastStoredAppSample: TimeInterval = 0
     private var lastDiskSample: TimeInterval?
     private var lastPrune: TimeInterval = 0
     private var pending = SampleBatch()
@@ -146,7 +147,12 @@ actor Monitor {
                     time: reading.time, groups: AppGrouping.topGroups(processes, limit: 20),
                     skippedProcesses: skipped)
                 lastAppSample = reading.time
-                pending.apps.append(apps)
+                // Detection uses every sample; history only needs one a minute for 15- and 60-minute growth, which
+                // keeps 14 days of app samples near 12 MB even when pressure stays elevated for days.
+                if reading.time - lastStoredAppSample >= schedule.appInterval - 1 {
+                    lastStoredAppSample = reading.time
+                    pending.apps.append(apps)
+                }
                 alerts += engine.ingest(apps)
             }
             await handle(alerts)
