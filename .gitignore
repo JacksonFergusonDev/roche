@@ -1,0 +1,12 @@
+.DS_Store
+.build/
+build/
+.swiftpm/
+*.xcodeproj
+xcuserdata/
+DerivedData/
+scripts/.venv/
+__pycache__/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/

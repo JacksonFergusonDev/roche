@@ -1,0 +1,69 @@
+"""Assemble Roche.app from a built executable and sign it ad hoc.
+
+Notifications and login items need a real app bundle, so `just bundle` builds
+the release executable and runs this script to wrap it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import plistlib
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def make_info_plist(template: Path, version: str) -> dict[str, Any]:
+    """Return the template's Info.plist with the version filled in."""
+    with template.open("rb") as f:
+        info: dict[str, Any] = plistlib.load(f)
+    info["CFBundleShortVersionString"] = version
+    info["CFBundleVersion"] = version
+    return info
+
+
+def assemble(executable: Path, template: Path, version: str, out: Path) -> Path:
+    """Create `out` (an .app directory) containing the executable and Info.plist."""
+    info = make_info_plist(template, version)
+    name = str(info["CFBundleExecutable"])
+    if out.exists():
+        shutil.rmtree(out)
+    macos = out / "Contents" / "MacOS"
+    macos.mkdir(parents=True)
+    (out / "Contents" / "Resources").mkdir()
+    shutil.copy2(executable, macos / name)
+    with (out / "Contents" / "Info.plist").open("wb") as f:
+        plistlib.dump(info, f)
+    return out
+
+
+def sign(bundle: Path) -> None:
+    """Sign the bundle ad hoc so macOS accepts it for notifications and login items."""
+    subprocess.run(
+        ["codesign", "--force", "--sign", "-", "--timestamp=none", str(bundle)],
+        check=True,
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--executable", type=Path, required=True)
+    parser.add_argument("--version", default="0.0.0")
+    parser.add_argument(
+        "--template", type=Path, default=REPO / "Resources" / "Info.plist"
+    )
+    parser.add_argument("--out", type=Path, default=REPO / "build" / "Roche.app")
+    parser.add_argument("--no-sign", action="store_true")
+    args = parser.parse_args()
+
+    bundle = assemble(args.executable, args.template, args.version, args.out)
+    if not args.no_sign:
+        sign(bundle)
+    print(bundle)
+
+
+if __name__ == "__main__":
+    main()

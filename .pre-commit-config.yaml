@@ -1,0 +1,141 @@
+default_install_hook_types:
+  - pre-commit
+  - commit-msg
+  - pre-push
+
+default_stages:
+  - pre-commit
+
+fail_fast: true
+
+exclude: ^(\.build/|build/)
+
+repos:
+  # Generic hooks
+  - repo: builtin
+    hooks:
+      - id: check-added-large-files
+        args: ['--maxkb=2000']
+      - id: check-merge-conflict
+      - id: check-case-conflict
+      - id: check-symlinks
+      - id: check-executables-have-shebangs
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-json
+      - id: check-toml
+
+  # Swift formatting (configured in .swift-format).
+  - repo: local
+    hooks:
+      - id: swift-format
+        name: swift format
+        entry: swift format format --in-place --parallel
+        language: system
+        types: [swift]
+
+  # Project-wide Swift checks use the same commands as CI.
+  - repo: local
+    hooks:
+      - id: swift-build
+        name: swift build
+        entry: swift build
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+
+      - id: swift-format-lint
+        name: swift format lint
+        entry: swift format lint --strict --recursive --parallel Package.swift Sources Tests
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+
+      - id: swift-test
+        name: swift test
+        # Adds the Swift Testing macro plugin path under the Command Line Tools.
+        entry: scripts/swift-test.sh
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
+
+  # Python development scripts (tools pinned by scripts/uv.lock).
+  - repo: local
+    hooks:
+      - id: uv-lock-check
+        name: uv lock check
+        entry: uv lock --project scripts --check
+        language: system
+        files: ^scripts/(pyproject\.toml|uv\.lock|\.python-version)$
+        pass_filenames: false
+
+      - id: ruff-format
+        name: ruff format check
+        entry: uv run --directory scripts --locked ruff format --check .
+        language: system
+        files: ^scripts/(.*\.py|pyproject\.toml|uv\.lock|\.python-version)$
+        pass_filenames: false
+
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --directory scripts --locked ruff check .
+        language: system
+        files: ^scripts/(.*\.py|pyproject\.toml|uv\.lock|\.python-version)$
+        pass_filenames: false
+
+      - id: mypy
+        name: mypy
+        entry: uv run --directory scripts --locked mypy
+        language: system
+        files: ^scripts/(.*\.py|pyproject\.toml|uv\.lock|\.python-version)$
+        pass_filenames: false
+        stages: [pre-push]
+
+      - id: pytest
+        name: pytest
+        entry: uv run --directory scripts --locked pytest -q
+        language: system
+        files: ^(Resources/Info\.plist|scripts/(.*\.py|pyproject\.toml|uv\.lock|\.python-version))$
+        pass_filenames: false
+        stages: [pre-push]
+
+  # Markdown and GitHub Actions
+  - repo: https://github.com/rvben/rumdl-pre-commit
+    rev: v0.3.2
+    hooks:
+      - id: rumdl-check
+        args: [--fix]
+      - id: rumdl-fmt
+
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.32.0
+    hooks:
+      - id: zizmor
+        args: [--offline, .github/]
+        pass_filenames: false
+        types: [file]
+        files: ^\.github/(workflows/.*\.ya?ml|actions/.*)$
+
+  # Check for accidental commits of secrets
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  # Commit message validation
+  - repo: https://github.com/Goldziher/gitfluff
+    rev: v0.11.0
+    hooks:
+      - id: gitfluff-lint
+        args: [--write]
+        stages: [commit-msg]
+
+  # GitHub Actions workflow validation
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint

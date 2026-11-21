@@ -1,0 +1,12 @@
+# Markdown is never hard-wrapped: one line per paragraph or list item.
+[global]
+exclude = [".build", "build", "scripts/.venv"]
+disable = ["MD041"]
+
+[MD013]
+line-length = 0
+reflow = true
+reflow-mode = "normalize"
+
+[MD024]
+siblings-only = true
