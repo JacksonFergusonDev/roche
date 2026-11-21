@@ -14,7 +14,7 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 ## Current
 
-- M6: record a real thrashing episode and tune, measure Roche's own footprint over an hour, README.
+- M6 in progress on `feat/tuning-and-polish`: README written, app samples stored once a minute (not yet installed). First-hour footprint: 0.70% CPU (sizing backlog), 26 MB. Next: install that build, measure a steady-state hour, record a real thrashing episode (user) and retune, then open the PR.
 
 ## Unresolved
 
