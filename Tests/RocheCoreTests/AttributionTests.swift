@@ -1,0 +1,235 @@
+import Foundation
+import Testing
+
+@testable import RocheCore
+
+@Suite struct BucketingTests {
+    let bucketing = Bucketing(home: "/Users/x")
+
+    @Test(arguments: [
+        (
+            "/System/Volumes/Data/Users/x/Library/Caches/com.apple.Safari/WebKit/x",
+            "/Users/x/Library/Caches/com.apple.Safari"
+        ),
+        (
+            "/Users/x/Library/Developer/Xcode/DerivedData/App-abc/Build/Intermediates",
+            "/Users/x/Library/Developer/Xcode/DerivedData"
+        ),
+        ("/Users/x/Library/Developer/CoreSimulator/Devices/ABC/data", "/Users/x/Library/Developer/CoreSimulator"),
+        ("/Users/x/Library/Containers/com.docker.docker/Data/vms/0", "/Users/x/Library/Containers/com.docker.docker"),
+        (
+            "/Users/x/Library/Application Support/MobileSync/Backup/123",
+            "/Users/x/Library/Application Support/MobileSync/Backup"
+        ),
+        ("/Users/x/Library/Application Support/Slack/Cache", "/Users/x/Library/Application Support/Slack"),
+        ("/Users/x/Downloads/big.iso.download", "/Users/x/Downloads"),
+        ("/Users/x/.Trash", "/Users/x/.Trash"),
+        ("/Users/x/Developer/app/node_modules/react/dist", "/Users/x/Developer/app/node_modules"),
+        ("/Users/x/Developer/roche/.build/debug", "/Users/x/Developer/roche/.build"),
+        ("/Users/x/Developer/roche/Sources", "/Users/x/Developer/roche"),
+        ("/Users/x/.cargo/registry/cache/x", "/Users/x/.cargo/registry"),
+        ("/Users/x/.npm/_cacache", "/Users/x/.npm"),
+        ("/Library/Caches/com.apple.x/y", "/Library/Caches/com.apple.x"),
+        ("/private/var/vm", "/private/var/vm"),
+        ("/private/var/folders/ab/cdef/T", "/private/var/folders"),
+        ("/Applications/Xcode.app/Contents/Developer", "/Applications/Xcode.app"),
+        ("/opt/homebrew/Cellar/python/3.13", "/opt/homebrew/Cellar"),
+    ])
+    func buckets(path: String, bucket: String) {
+        #expect(bucketing.bucket(for: path) == bucket)
+    }
+
+    @Test func ignoresRochesOwnFilesAndSystemIndexes() {
+        #expect(bucketing.bucket(for: "/Users/x/Library/Application Support/Roche") == nil)
+        #expect(bucketing.bucket(for: "/System/Volumes/Data/.fseventsd") == nil)
+        #expect(bucketing.bucket(for: "/") == nil)
+    }
+}
+
+@Suite struct BucketTrackerTests {
+    @Test func eventDrivenBucketsWaitTheMinimumIntervalAndStretchWhenSlow() {
+        var tracker = BucketTracker()
+        tracker.record(events: ["/a": 3, "/b": 9])
+        #expect(tracker.due(now: 0) == ["/b", "/a"])
+        tracker.sized("/a", at: 0, elapsed: 0.01)
+        tracker.sized("/b", at: 0, elapsed: 2)  // 2 s to size: 600 s minimum
+        tracker.record(events: ["/a": 1, "/b": 1])
+        #expect(tracker.due(now: 200).isEmpty)
+        #expect(tracker.due(now: 300) == ["/a"])
+        #expect(tracker.due(now: 600) == ["/a", "/b"])
+    }
+
+    @Test func quietBucketsAreNotSized() {
+        var tracker = BucketTracker()
+        tracker.record(events: ["/a": 1])
+        tracker.sized("/a", at: 0, elapsed: 0)
+        #expect(tracker.due(now: 10_000).isEmpty)
+    }
+
+    @Test func watchlistIsHourlyWhenActiveAndDailyWhenQuiet() {
+        var tracker = BucketTracker()
+        tracker.setWatchlist(["/w", "/docker"])
+        tracker.alwaysHourly = ["/docker"]
+        #expect(Set(tracker.due(now: 0)) == ["/w", "/docker"])
+        tracker.sized("/w", at: 0, elapsed: 1)
+        tracker.sized("/docker", at: 0, elapsed: 1)
+        #expect(tracker.due(now: 3600) == ["/docker"])
+        // Events in a child bucket don't make the watchlist parent due.
+        tracker.record(events: ["/w/sub": 2])
+        #expect(!tracker.due(now: 3600).contains("/w"))
+        // Its own events make it due after the event interval (1 s to size: 5 minutes).
+        tracker.record(events: ["/w": 2])
+        #expect(tracker.due(now: 300).contains("/w"))
+        tracker.sized("/w", at: 3600, elapsed: 30)  // slow: 9000 s stretch, capped at an hour
+        tracker.record(events: ["/w": 1])
+        #expect(!tracker.due(now: 3600 + 1800).contains("/w"))
+        #expect(tracker.due(now: 7200).contains("/w"))
+        tracker.sized("/w", at: 7200, elapsed: 30)
+        #expect(!tracker.due(now: 7200 + 3600).contains("/w"))
+        #expect(tracker.due(now: 7200 + 86_400).contains("/w"))
+    }
+
+    @Test func pendingEventsAreHandedOutOnce() {
+        var tracker = BucketTracker()
+        tracker.record(events: ["/a": 2])
+        tracker.record(events: ["/a": 3])
+        #expect(tracker.takePendingEvents() == ["/a": 5])
+        #expect(tracker.takePendingEvents().isEmpty)
+    }
+
+    @Test func restoreUsesSavedSizeTimes() {
+        var tracker = BucketTracker()
+        tracker.setWatchlist(["/w"])
+        tracker.restore([BucketSize(time: 100, path: "/w", bytes: 1, status: .ok)])
+        #expect(tracker.due(now: 200).isEmpty)
+    }
+}
+
+@Suite struct WatchlistTests {
+    @Test func expandsHomeGlobAndBrewCache() {
+        let listing = ["/Users/x/Library/Containers": ["a", "b"]]
+        let paths = Watchlist.expand(
+            ["~/Downloads", "~/Library/Containers/*/Data/Library/Caches", "brew:cache", "~/Downloads"],
+            home: "/Users/x", brewCache: "/Users/x/Library/Caches/Homebrew", list: { listing[$0] ?? [] })
+        #expect(
+            paths == [
+                "/Users/x/Downloads", "/Users/x/Library/Containers/a/Data/Library/Caches",
+                "/Users/x/Library/Containers/b/Data/Library/Caches", "/Users/x/Library/Caches/Homebrew",
+            ])
+    }
+
+    @Test func brewCacheIsSkippedWithoutHomebrew() {
+        #expect(Watchlist.expand(["brew:cache"], home: "/Users/x", brewCache: nil).isEmpty)
+    }
+
+    @Test func snapshotParsing() {
+        let output = """
+            Snapshots for disk /:
+            com.apple.TimeMachine.2026-11-21-101010.local
+            com.apple.os.update-ABC
+            """
+        #expect(LocalSnapshots.parse(output) == 2)
+        #expect(LocalSnapshots.parse("Snapshots for disk /:\n") == 0)
+    }
+}
+
+@Suite struct SizerTests {
+    /// Builds: root/a (10 000 bytes), root/sub/b (50 000), root/sub/deep/c (1 byte), root/link -> sub (symlink),
+    /// root/hard (hard link to a), root/locked/secret (unreadable directory).
+    func makeTree() throws -> (TemporaryDirectory, String) {
+        let directory = try TemporaryDirectory()
+        let root = directory.url.appendingPathComponent("root").path
+        let manager = FileManager.default
+        try manager.createDirectory(atPath: root + "/sub/deep", withIntermediateDirectories: true)
+        try manager.createDirectory(atPath: root + "/locked", withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 10_000).write(to: URL(fileURLWithPath: root + "/a"))
+        try Data(repeating: 2, count: 50_000).write(to: URL(fileURLWithPath: root + "/sub/b"))
+        try Data([3]).write(to: URL(fileURLWithPath: root + "/sub/deep/c"))
+        try Data(repeating: 4, count: 70_000).write(to: URL(fileURLWithPath: root + "/locked/secret"))
+        try manager.createSymbolicLink(atPath: root + "/link", withDestinationPath: root + "/sub")
+        try manager.linkItem(atPath: root + "/a", toPath: root + "/hard")
+        chmod(root + "/locked", 0)
+        return (directory, root)
+    }
+
+    func allocated(_ path: String) -> UInt64 {
+        var info = stat()
+        lstat(path, &info)
+        return UInt64(info.st_blocks) * 512
+    }
+
+    @Test func sizesMatchAllocatedBlocksAndSkipLinksAndLockedFolders() throws {
+        let (directory, root) = try makeTree()
+        defer { chmod(root + "/locked", 0o755) }
+        _ = directory
+        let result = BulkDirectorySizer().size(root, deadline: nil)
+        let expected =
+            allocated(root + "/a") + allocated(root + "/sub/b") + allocated(root + "/sub/deep/c")
+            + allocated(root + "/link")
+        #expect(result.bytes == expected)
+        #expect(result.files == 4)  // a (hard link counted once), b, c, the symlink itself
+        #expect(result.directories == 3)  // root, sub, deep
+        #expect(result.unreadableDirectories == 1)
+        #expect(result.status == .unreadable)
+    }
+
+    @Test func missingFolder() {
+        let result = BulkDirectorySizer().size("/nonexistent-roche-test", deadline: nil)
+        #expect(result.status == .missing)
+        #expect(result.bytes == 0)
+    }
+
+    @Test func aWalkResumesAfterItsDeadline() throws {
+        let (directory, root) = try makeTree()
+        defer { chmod(root + "/locked", 0o755) }
+        _ = directory
+        var walk = SizingWalk(path: root)
+        // An already-passed deadline still visits one directory per call.
+        var calls = 0
+        while !walk.run(until: .now - .seconds(1)) { calls += 1 }
+        #expect(calls >= 2)
+        #expect(walk.result.bytes == BulkDirectorySizer().size(root, deadline: nil).bytes)
+        #expect(walk.result.status == .unreadable)
+    }
+
+    @Test func partialWalkReportsPartial() throws {
+        let (directory, root) = try makeTree()
+        defer { chmod(root + "/locked", 0o755) }
+        _ = directory
+        var walk = SizingWalk(path: root)
+        walk.run(until: .now - .seconds(1))
+        #expect(walk.result.status == .partial)
+    }
+}
+
+@Test func restoredBucketsAreNotAssumedQuick() {
+    var tracker = BucketTracker()
+    tracker.restore([BucketSize(time: 10, path: "/a", bytes: 1, status: .ok)])
+    #expect(tracker.entries["/a"]?.lastElapsed == 1)
+}
+
+@Test func changedFoldersGoAheadOfNeverSizedWatchlistFolders() {
+    var tracker = BucketTracker()
+    tracker.setWatchlist(["/w1", "/w2", "/downloads"])
+    tracker.sized("/downloads", at: 0, elapsed: 0.3)
+    tracker.record(events: ["/downloads": 1, "/busy": 5])
+    // Downloads was sized before, so its change turns into growth: it goes first.
+    #expect(tracker.due(now: 400) == ["/downloads", "/busy", "/w1", "/w2"])
+}
+
+@Test func restoreMarksBucketsWithLaterEventsAsChanged() {
+    var tracker = BucketTracker()
+    tracker.setWatchlist(["/d"])
+    tracker.restore(
+        [
+            BucketSize(time: 4000, path: "/d", bytes: 1, status: .ok),
+            BucketSize(time: 9000, path: "/q", bytes: 1, status: .ok),
+        ],
+        events: [
+            BucketEventCount(hour: 3600, path: "/d", events: 4),
+            BucketEventCount(hour: 3600, path: "/q", events: 2),
+        ])
+    #expect(tracker.entries["/d"]?.eventsSinceSized == 4)
+    #expect(tracker.entries["/q"]?.eventsSinceSized == 0)
+    #expect(tracker.due(now: 4000 + 300).contains("/d"))
+}

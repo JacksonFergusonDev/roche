@@ -33,11 +33,13 @@ bundle:
 # Bundle and open the development copy from build/
 run: bundle
     pkill -x Roche || true
+    while pgrep -x Roche > /dev/null; do sleep 0.2; done
     open "{{ app }}"
 
 # Install to ~/Applications and open it (quits a running copy first)
 install: bundle
     pkill -x Roche || true
+    while pgrep -x Roche > /dev/null; do sleep 0.2; done
     mkdir -p "$(dirname "{{ installed }}")"
     rm -rf "{{ installed }}"
     cp -R "{{ app }}" "{{ installed }}"

@@ -1,0 +1,116 @@
+import Foundation
+
+/// Tracks which buckets changed and decides what to size next.
+///
+/// - A bucket with FSEvents activity since it was last sized is due again after `minimumInterval`, stretched for
+///   buckets that are slow to size so each costs at most about `1 / costFactor` of a core.
+/// - Watchlist folders with their own events follow the same rule, but are never left more than an hour. Without
+///   events they are sized daily, except folders in `alwaysHourly` (disk images that grow without events).
+/// - Events count toward their own bucket only. A watchlist folder like `~/Library/Caches` contains event buckets
+///   (`~/Library/Caches/<app>`) that are sized on their own; marking the large parent as changed too would mean
+///   re-walking it every hour. See engineering/decisions/attribution-cost.md.
+public struct BucketTracker: Sendable {
+    public struct Entry: Codable, Sendable, Equatable {
+        public var lastSized: TimeInterval?
+        public var lastElapsed: TimeInterval = 0
+        public var eventsSinceSized = 0
+        public var isWatchlist = false
+    }
+
+    public var minimumInterval: TimeInterval = 5 * 60
+    public var costFactor: Double = 300
+    public var watchlistInterval: TimeInterval = 3600
+    public var quietWatchlistInterval: TimeInterval = 24 * 3600
+    public var alwaysHourly: [String] = []
+    /// How many event-driven buckets to remember. Old quiet ones are forgotten first.
+    public var capacity = 2000
+
+    public private(set) var entries: [String: Entry] = [:]
+    /// Event counts per bucket for the current hour, to be persisted.
+    public private(set) var pendingEvents: [String: Int] = [:]
+
+    public init() {}
+
+    public mutating func setWatchlist(_ paths: [String]) {
+        for key in entries.keys where entries[key]?.isWatchlist == true && !paths.contains(key) {
+            entries[key]?.isWatchlist = false
+        }
+        for path in paths { entries[path, default: Entry()].isWatchlist = true }
+    }
+
+    /// Restores when each bucket was last sized, and which changed since, from the database. Event counts are stored
+    /// per hour, so an hour that ended after the last sizing counts as a change (at worst one extra sizing).
+    public mutating func restore(_ sizes: [BucketSize], events: [BucketEventCount] = []) {
+        for size in sizes where entries[size.path]?.lastSized ?? 0 < size.time {
+            entries[size.path, default: Entry()].lastSized = size.time
+            // How long sizing took isn't stored; assume a second, so it isn't treated as quick until measured.
+            entries[size.path]?.lastElapsed = 1
+        }
+        for count in events where count.hour + 3600 > entries[count.path]?.lastSized ?? 0 {
+            entries[count.path, default: Entry()].eventsSinceSized += count.events
+        }
+    }
+
+    public mutating func record(events: [String: Int]) {
+        for (bucket, count) in events {
+            entries[bucket, default: Entry()].eventsSinceSized += count
+            pendingEvents[bucket, default: 0] += count
+        }
+        if entries.count > capacity { trim() }
+    }
+
+    public mutating func takePendingEvents() -> [String: Int] {
+        defer { pendingEvents.removeAll() }
+        return pendingEvents
+    }
+
+    public mutating func sized(_ path: String, at time: TimeInterval, elapsed: TimeInterval) {
+        entries[path, default: Entry()].lastSized = time
+        entries[path]?.lastElapsed = elapsed
+        entries[path]?.eventsSinceSized = 0
+    }
+
+    /// Buckets due for sizing at `now`, in priority order:
+    /// 1. folders sized before that changed since (a second size is what turns into growth), and always-hourly ones;
+    /// 2. folders never sized that have changes;
+    /// 3. never-sized or quiet watchlist folders.
+    /// Within a tier, more events go first.
+    public func due(now: TimeInterval) -> [String] {
+        entries.compactMap { path, entry -> (String, Int)? in
+            let since = entry.lastSized.map { now - $0 } ?? .infinity
+            let changed = entry.eventsSinceSized > 0
+            let tier: Int
+            if changed {
+                tier = entry.lastSized != nil ? 3 : 2
+            } else {
+                tier = alwaysHourly.contains(path) ? 3 : 1
+            }
+            let priority = tier * 1_000_000 + min(entry.eventsSinceSized, 999_999)
+
+            let eventInterval = max(minimumInterval, entry.lastElapsed * costFactor)
+            if entry.isWatchlist {
+                let interval: TimeInterval
+                if changed {
+                    interval = min(watchlistInterval, eventInterval)
+                } else {
+                    interval = alwaysHourly.contains(path) ? watchlistInterval : quietWatchlistInterval
+                }
+                return since >= interval ? (path, priority) : nil
+            }
+            guard changed else { return nil }
+            return since >= eventInterval ? (path, priority) : nil
+        }
+        .sorted { ($0.1, $1.0) > ($1.1, $0.0) }
+        .map(\.0)
+    }
+
+    private mutating func trim() {
+        let removable = entries.filter { !$0.value.isWatchlist }
+            .sorted {
+                ($0.value.eventsSinceSized, $0.value.lastSized ?? 0) < (
+                    $1.value.eventsSinceSized, $1.value.lastSized ?? 0
+                )
+            }
+        for (path, _) in removable.prefix(entries.count - capacity) { entries.removeValue(forKey: path) }
+    }
+}

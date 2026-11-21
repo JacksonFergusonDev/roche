@@ -7,7 +7,9 @@ struct RocheCtl: AsyncParsableCommand {
         commandName: "rochectl",
         abstract: "Inspect Roche's samplers, database and detectors.",
         subcommands: [
-            Sample.self, Status.self, Memory.self, Alerts.self, Replay.self, Record.self, Prune.self, DBPath.self,
+            Sample.self, Status.self, Memory.self, Disk.self, Alerts.self, Replay.self, Size.self, Record.self,
+            Prune.self,
+            DBPath.self,
             Bench.self,
         ]
     )

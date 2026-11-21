@@ -19,6 +19,8 @@ final class AppModel {
     private(set) var sendingTest = false
     /// The watchlist path being typed in Settings. Kept here because SwiftUI's `@State` macro needs Xcode's plugins.
     var watchlistDraft = ""
+    /// The Full Disk Access hint shows once; it hides after you open Settings from it or dismiss it.
+    private(set) var showFullDiskAccessHint = !UserDefaults.standard.bool(forKey: "fullDiskAccessHintDismissed")
     var settings: RocheSettings {
         didSet {
             guard settings != oldValue else { return }
@@ -26,7 +28,10 @@ final class AppModel {
             notifier.writer = MessageWriter(
                 activityMonitorName: SystemActions.activityMonitorName(bundleID: settings.activityMonitorBundleID))
             let settings = settings
-            Task { await monitor?.update(settings: settings) }
+            Task {
+                await monitor?.update(settings: settings)
+                await attributor?.apply(settings)
+            }
             onSettingsChange?(settings)
         }
     }
@@ -37,6 +42,7 @@ final class AppModel {
 
     private let notifier = Notifier()
     private(set) var monitor: Monitor?
+    private var attributor: Attributor?
     private let log = Logger(subsystem: Roche.logSubsystem, category: "app")
     private static let settingsKey = "settings"
 
@@ -57,9 +63,13 @@ final class AppModel {
         )
         self.monitor = monitor
         await monitor.start()
+        let attributor = Attributor(monitor: monitor)
+        self.attributor = attributor
+        await attributor.start(settings: settings)
     }
 
     func stop() async {
+        await attributor?.stop()
         await monitor?.stop()
     }
 
@@ -94,6 +104,11 @@ final class AppModel {
         case .reveal(let path):
             SystemActions.reveal(path: path)
         }
+    }
+
+    func dismissFullDiskAccessHint() {
+        showFullDiskAccessHint = false
+        UserDefaults.standard.set(true, forKey: "fullDiskAccessHintDismissed")
     }
 
     func snoozeAll() {
