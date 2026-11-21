@@ -1,0 +1,91 @@
+import Foundation
+
+/// An app in a thrashing alert, with how much it grew.
+public struct AlertApp: Codable, Sendable, Equatable {
+    public var group: AppGroup
+    public var growth: AppGrowth?
+
+    public init(group: AppGroup, growth: AppGrowth?) {
+        self.group = group
+        self.growth = growth
+    }
+}
+
+public struct ThrashingAlert: Codable, Sendable, Equatable {
+    public var time: TimeInterval
+    public var episodeStart: TimeInterval
+    public var pressure: PressureLevel
+    /// Average swap traffic over the detector window, bytes per second.
+    public var swapRate: Double
+    public var physicalBytes: UInt64
+    /// Top memory users, largest first.
+    public var apps: [AlertApp]
+    /// Whether the top app can be quit gracefully. When false, the alert offers the activity monitor instead.
+    public var topAppQuittable: Bool
+    /// True for a repeat notification within the same episode.
+    public var isReminder: Bool
+
+    public init(
+        time: TimeInterval, episodeStart: TimeInterval, pressure: PressureLevel, swapRate: Double,
+        physicalBytes: UInt64, apps: [AlertApp], topAppQuittable: Bool, isReminder: Bool = false
+    ) {
+        self.time = time
+        self.episodeStart = episodeStart
+        self.pressure = pressure
+        self.swapRate = swapRate
+        self.physicalBytes = physicalBytes
+        self.apps = apps
+        self.topAppQuittable = topAppQuittable
+        self.isReminder = isReminder
+    }
+
+    public var topApp: AppGroup? { apps.first?.group }
+}
+
+public struct DiskAlert: Codable, Sendable, Equatable {
+    public var time: TimeInterval
+    public var reason: DiskAlertReason
+    public var forecast: DiskForecast
+    public var importantAvailableBytes: UInt64?
+    public var growth: GrowthReport?
+    /// Local APFS snapshots at the last count, when known.
+    public var snapshotCount: Int?
+
+    public init(
+        time: TimeInterval, reason: DiskAlertReason, forecast: DiskForecast, importantAvailableBytes: UInt64? = nil,
+        growth: GrowthReport? = nil, snapshotCount: Int? = nil
+    ) {
+        self.time = time
+        self.reason = reason
+        self.forecast = forecast
+        self.importantAvailableBytes = importantAvailableBytes
+        self.growth = growth
+        self.snapshotCount = snapshotCount
+    }
+
+    public var topBucket: BucketGrowth? { growth?.growing.first }
+}
+
+public enum AlertKind: String, Codable, Sendable, CaseIterable {
+    case thrashing
+    case disk
+}
+
+public enum Alert: Codable, Sendable, Equatable {
+    case thrashing(ThrashingAlert)
+    case disk(DiskAlert)
+
+    public var kind: AlertKind {
+        switch self {
+        case .thrashing: .thrashing
+        case .disk: .disk
+        }
+    }
+
+    public var time: TimeInterval {
+        switch self {
+        case .thrashing(let alert): alert.time
+        case .disk(let alert): alert.time
+        }
+    }
+}

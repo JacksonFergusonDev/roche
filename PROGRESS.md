@@ -6,17 +6,19 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 ## State of the project
 
-- M0 done: the skeleton builds, tests, bundles (`just bundle` gives an ad hoc signed `build/Roche.app`) and passes the prek hooks. `rochectl` uses `swift-argument-parser`. No monitoring is implemented yet.
+- M0 done: the skeleton builds, tests, bundles (`just bundle` gives an ad hoc signed `build/Roche.app`) and passes the prek hooks. `rochectl` uses `swift-argument-parser`.
+- M1 to M3 done: memory, process and disk samplers (`rochectl sample`, `rochectl memory`, `rochectl record`); SQLite storage with migrations, rollups and retention (`rochectl status`, `prune`, `db-path`); the thrashing state machine, disk forecast and detector, growth report, alert text and notification policy in `MonitorEngine` (`rochectl replay`). Fixtures cover a recorded calm baseline and generated thrashing, flapping and disk cases.
 - Tests run through `scripts/swift-test.sh` because Swift Testing needs an explicit plugin path under the Command Line Tools. See [toolchain notes](engineering/toolchain.md).
 
 ## Current
 
-- M1: live samplers, `rochectl sample`, `rochectl memory` and `rochectl record`.
+- M4: the menu bar app.
 
 ## Unresolved
 
-- Thrashing thresholds in SPEC.md are guesses until a baseline and a real episode are recorded (M1 and M6).
+- Thrashing defaults come from a calm baseline only; a real thrashing episode is still needed. See [thresholds](engineering/decisions/thresholds.md).
+- This Mac has 18 GB free on a 995 GB disk, under SPEC.md's floor (the larger of 10 GB and 5%), so Roche raises a disk alert as soon as it starts.
 
 ## Next
 
-- M2 through M6 in [SPEC.md](SPEC.md#milestones).
+- M4 through M6 in [SPEC.md](SPEC.md#milestones).

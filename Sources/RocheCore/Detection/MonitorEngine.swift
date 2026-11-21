@@ -1,0 +1,205 @@
+import Foundation
+
+/// Ties the detectors, history and notification policy together. The app feeds it samples on its schedule and
+/// posts whatever alerts it returns; `rochectl replay` feeds it a fixture. Same code, same decisions.
+public struct MonitorEngine: Sendable {
+    public var settings: RocheSettings {
+        didSet {
+            thrashing.thresholds = settings.thrashing
+            disk.thresholds = settings.disk
+        }
+    }
+    public private(set) var thrashing: ThrashingDetector
+    public private(set) var disk: DiskDetector
+    public var forecaster = DiskForecaster()
+    /// Decides whether the top app can be quit gracefully. The app replaces this with an `NSRunningApplication`
+    /// check; the default accepts app bundles outside /System.
+    public var isQuittable: @Sendable (AppGroup) -> Bool = MonitorEngine.defaultQuittable
+
+    public private(set) var latestMemory: MemorySample?
+    public private(set) var latestApps: AppSample?
+    public private(set) var latestDisk: DiskSample?
+    public private(set) var latestForecast: DiskForecast?
+    public private(set) var snapshotCount: Int?
+    public private(set) var snoozedUntil: [AlertKind: TimeInterval] = [:]
+
+    private var appHistory: [AppSample] = []
+    private var diskHistory: [DiskSample] = []
+    private var bucketHistory: [BucketSize] = []
+    private var thrashingNotice: (time: TimeInterval, topKey: String?)?
+    private var diskNotice: (time: TimeInterval, reason: DiskAlertReason, timeToFull: TimeInterval?, available: UInt64)?
+
+    public init(settings: RocheSettings = RocheSettings()) {
+        self.settings = settings
+        thrashing = ThrashingDetector(thresholds: settings.thrashing)
+        disk = DiskDetector(thresholds: settings.disk)
+    }
+
+    public static let defaultQuittable: @Sendable (AppGroup) -> Bool = { group in
+        guard let bundle = group.bundlePath else { return false }
+        return !bundle.hasPrefix("/System/")
+    }
+
+    // MARK: Inputs
+
+    /// Fills history from the database at launch without running the detectors, so growth figures work at once.
+    public mutating func seed(apps: [AppSample], disk: [DiskSample], buckets: [BucketSize], snapshots: Int?) {
+        appHistory = apps
+        diskHistory = disk
+        bucketHistory = buckets
+        latestApps = apps.last
+        latestDisk = disk.last
+        snapshotCount = snapshots
+        if let last = disk.last { latestForecast = forecaster.forecast(diskHistory, now: last.time) }
+    }
+
+    public mutating func ingest(_ sample: MemorySample) -> [Alert] {
+        latestMemory = sample
+        if case .ended = thrashing.ingest(sample) { thrashingNotice = nil }
+        return thrashingAlerts(now: sample.time)
+    }
+
+    public mutating func ingest(_ sample: AppSample) -> [Alert] {
+        latestApps = sample
+        appHistory.append(sample)
+        appHistory.removeAll { $0.time < sample.time - 75 * 60 }
+        return thrashingAlerts(now: sample.time)
+    }
+
+    public mutating func ingest(_ sample: DiskSample) -> [Alert] {
+        latestDisk = sample
+        diskHistory.append(sample)
+        diskHistory.removeAll { $0.time < sample.time - 25 * 3600 }
+        guard let forecast = forecaster.forecast(diskHistory, now: sample.time) else { return [] }
+        latestForecast = forecast
+        if case .cleared = disk.ingest(forecast) { diskNotice = nil }
+        return diskAlerts(forecast: forecast, now: sample.time)
+    }
+
+    public mutating func ingest(_ sizes: [BucketSize]) {
+        guard let newest = sizes.map(\.time).max() else { return }
+        bucketHistory.append(contentsOf: sizes)
+        bucketHistory.removeAll { $0.time < newest - 25 * 3600 }
+    }
+
+    public mutating func ingest(_ snapshot: SnapshotCount) {
+        snapshotCount = snapshot.count
+    }
+
+    public mutating func ingest(_ record: FixtureRecord) -> [Alert] {
+        switch record {
+        case .memory(let sample): return ingest(sample)
+        case .apps(let sample): return ingest(sample)
+        case .disk(let sample): return ingest(sample)
+        case .bucket(let size):
+            ingest([size])
+            return []
+        }
+    }
+
+    public mutating func snooze(_ kind: AlertKind, until: TimeInterval) {
+        snoozedUntil[kind] = until
+    }
+
+    public mutating func snoozeAll(until: TimeInterval) {
+        for kind in AlertKind.allCases { snoozedUntil[kind] = until }
+    }
+
+    public mutating func endSnooze() {
+        snoozedUntil.removeAll()
+    }
+
+    public func isSnoozed(_ kind: AlertKind, at now: TimeInterval) -> Bool {
+        (snoozedUntil[kind] ?? 0) > now
+    }
+
+    // MARK: Derived views
+
+    public func appGrowth() -> [String: AppGrowth] {
+        guard let latest = latestApps else { return [:] }
+        return AppGrowth.compute(current: latest, history: appHistory)
+    }
+
+    public func growthReport(window: TimeInterval, now: TimeInterval) -> GrowthReport {
+        GrowthReport.compute(window: window, now: now, sizes: bucketHistory, disk: diskHistory)
+    }
+
+    public func bestGrowthReport(now: TimeInterval) -> GrowthReport {
+        GrowthReport.best(now: now, sizes: bucketHistory, disk: diskHistory)
+    }
+
+    /// Free space over the last `window` seconds, for a sparkline.
+    public func diskHistory(window: TimeInterval) -> [DiskSample] {
+        guard let last = diskHistory.last else { return [] }
+        return diskHistory.filter { $0.time >= last.time - window }
+    }
+
+    /// The alert that would describe memory right now, whether or not the detector is thrashing.
+    public func currentThrashingAlert(now: TimeInterval, reminder: Bool = false) -> ThrashingAlert {
+        let growth = appGrowth()
+        let apps = (latestApps?.groups ?? []).prefix(5).map { AlertApp(group: $0, growth: growth[$0.key]) }
+        return ThrashingAlert(
+            time: now,
+            episodeStart: thrashing.episodeStart ?? now,
+            pressure: latestMemory?.pressure ?? .normal,
+            swapRate: thrashing.averageSwapRate,
+            physicalBytes: latestMemory?.physicalBytes ?? 0,
+            apps: Array(apps),
+            topAppQuittable: apps.first.map { isQuittable($0.group) } ?? false,
+            isReminder: reminder
+        )
+    }
+
+    /// The alert that would describe the disk right now, if there is a forecast.
+    public func currentDiskAlert(now: TimeInterval, reason: DiskAlertReason? = nil) -> DiskAlert? {
+        guard let forecast = latestForecast else { return nil }
+        return DiskAlert(
+            time: now,
+            reason: reason ?? disk.reason ?? .floor,
+            forecast: forecast,
+            importantAvailableBytes: latestDisk?.importantAvailableBytes,
+            growth: bestGrowthReport(now: now),
+            snapshotCount: snapshotCount
+        )
+    }
+
+    // MARK: Policy
+
+    private mutating func thrashingAlerts(now: TimeInterval) -> [Alert] {
+        guard thrashing.state == .thrashing, !isSnoozed(.thrashing, at: now) else { return [] }
+        let topKey = latestApps?.groups.first?.key
+        let reminder: Bool
+        if let notice = thrashingNotice {
+            let elapsed = now - notice.time
+            let offenderChanged = topKey != nil && topKey != notice.topKey
+            guard
+                elapsed >= settings.thrashing.renotifyAfter
+                    || (offenderChanged && elapsed >= settings.thrashing.offenderChangeGap)
+            else { return [] }
+            reminder = true
+        } else {
+            reminder = false
+        }
+        thrashingNotice = (now, topKey)
+        return [.thrashing(currentThrashingAlert(now: now, reminder: reminder))]
+    }
+
+    private mutating func diskAlerts(forecast: DiskForecast, now: TimeInterval) -> [Alert] {
+        guard disk.state == .alert, let reason = disk.reason, !isSnoozed(.disk, at: now) else { return [] }
+        if let notice = diskNotice {
+            let escalated = reason > notice.reason
+            let halved: Bool
+            switch (notice.timeToFull, forecast.timeToFull) {
+            case (let before?, let now?): halved = now <= before / 2
+            case (nil, _?): halved = reason != .floor
+            default: halved = false
+            }
+            let newFloor = reason == .floor && forecast.availableBytes <= notice.available / 2
+            let gapPassed = now - notice.time >= settings.disk.renotifyGap
+            guard escalated || ((halved || newFloor) && gapPassed) else { return [] }
+        }
+        diskNotice = (now, reason, forecast.timeToFull, forecast.availableBytes)
+        guard let alert = currentDiskAlert(now: now, reason: reason) else { return [] }
+        return [.disk(alert)]
+    }
+}
