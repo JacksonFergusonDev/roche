@@ -8,6 +8,12 @@ The development Mac uses the Command Line Tools (`xcode-select -p` is `/Library/
 
 Revisit when a toolchain update makes plain `swift test` work under the Command Line Tools.
 
+The shell's `log` is a zsh builtin; use `/usr/bin/log` (or `just logs`) to read Roche's unified log.
+
+## SwiftUI macros under the Command Line Tools
+
+In the macOS 27 SDK, SwiftUI's `@State` is a macro whose plugin (`SwiftUIMacros`) ships only with Xcode, so a view using `@State` fails to build under the Command Line Tools. The app avoids `@State`: transient view state lives on the `@Observable` `AppModel` instead. `@Observable` itself works because the Observation macro plugin is part of the Command Line Tools. If Xcode is installed later, `@State` is fine again, but keep the CI and local builds in agreement.
+
 ## Bundling
 
 `uv run --directory scripts` changes the working directory, so paths passed to `bundle.py` must be absolute. The justfile builds them from `justfile_directory()`.

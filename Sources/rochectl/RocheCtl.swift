@@ -6,7 +6,10 @@ struct RocheCtl: AsyncParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "rochectl",
         abstract: "Inspect Roche's samplers, database and detectors.",
-        subcommands: [Sample.self, Status.self, Memory.self, Replay.self, Record.self, Prune.self, DBPath.self]
+        subcommands: [
+            Sample.self, Status.self, Memory.self, Alerts.self, Replay.self, Record.self, Prune.self, DBPath.self,
+            Bench.self,
+        ]
     )
 }
 

@@ -3,12 +3,11 @@ import SwiftUI
 
 @main
 struct RocheApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+
     var body: some Scene {
-        MenuBarExtra("Roche", systemImage: "gauge.with.dots.needle.33percent") {
-            Text("Roche is not built yet.")
-            Divider()
-            Button("Quit Roche") { NSApplication.shared.terminate(nil) }
-                .keyboardShortcut("q")
+        Settings {
+            SettingsView(model: delegate.model)
         }
     }
 }

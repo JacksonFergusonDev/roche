@@ -40,6 +40,29 @@ public struct MonitorEngine: Sendable {
         return !bundle.hasPrefix("/System/")
     }
 
+    // MARK: Persistence across restarts
+
+    /// What the engine remembers about disk notifications, saved by the app so a relaunch doesn't repeat an alert.
+    public struct DiskMemory: Codable, Sendable, Equatable {
+        public var time: TimeInterval
+        public var reason: DiskAlertReason
+        public var timeToFull: TimeInterval?
+        public var available: UInt64
+    }
+
+    public var diskMemory: DiskMemory? {
+        diskNotice.map {
+            DiskMemory(time: $0.time, reason: $0.reason, timeToFull: $0.timeToFull, available: $0.available)
+        }
+    }
+
+    /// Restores disk notification memory saved before a restart, if it is recent enough to still apply.
+    public mutating func restore(_ memory: DiskMemory, now: TimeInterval, maximumAge: TimeInterval = 86_400) {
+        guard now - memory.time < maximumAge else { return }
+        diskNotice = (memory.time, memory.reason, memory.timeToFull, memory.available)
+        disk.restore(reason: memory.reason)
+    }
+
     // MARK: Inputs
 
     /// Fills history from the database at launch without running the detectors, so growth figures work at once.

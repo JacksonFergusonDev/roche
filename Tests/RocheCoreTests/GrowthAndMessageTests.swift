@@ -196,3 +196,49 @@ import Testing
         #expect(roundTrip == RocheSettings())
     }
 }
+
+@Suite struct CleanupHintTests {
+    @Test func knownCachesHaveCommands() {
+        #expect(
+            CleanupHints.command(for: "/Users/x/Library/Developer/CoreSimulator") == "xcrun simctl delete unavailable")
+        #expect(CleanupHints.command(for: "/Users/x/Library/Caches/Homebrew/") == "brew cleanup --prune=all")
+        #expect(CleanupHints.command(for: "/Users/x/Downloads") == nil)
+    }
+}
+
+@Suite struct RestartTests {
+    func disk(_ t: Double, free: Double) -> DiskSample {
+        DiskSample(
+            time: t, availableBytes: UInt64(free), importantAvailableBytes: UInt64(free), totalBytes: UInt64(500 * GB))
+    }
+
+    @Test func restoredDiskMemorySuppressesTheRepeatAlert() throws {
+        var first = MonitorEngine()
+        #expect(first.ingest(disk(0, free: 20 * GB)).count == 1)
+        let memory = try #require(first.diskMemory)
+
+        var restarted = MonitorEngine()
+        restarted.restore(memory, now: 600)
+        #expect(restarted.ingest(disk(600, free: 20 * GB)).isEmpty)
+        // A much lower floor still notifies.
+        #expect(restarted.ingest(disk(1200, free: 9 * GB)).count == 1)
+    }
+
+    @Test func staleMemoryIsIgnored() throws {
+        var first = MonitorEngine()
+        _ = first.ingest(disk(0, free: 20 * GB))
+        var restarted = MonitorEngine()
+        restarted.restore(try #require(first.diskMemory), now: 2 * 86_400)
+        #expect(restarted.ingest(disk(2 * 86_400, free: 20 * GB)).count == 1)
+    }
+}
+
+@Test func restampingKeepsEpisodeLength() {
+    let alert = Alert.thrashing(
+        ThrashingAlert(
+            time: 1000, episodeStart: 700, pressure: .warning, swapRate: 0, physicalBytes: 0, apps: [],
+            topAppQuittable: false))
+    guard case .thrashing(let moved) = alert.restamped(to: 5000) else { return }
+    #expect(moved.time == 5000)
+    #expect(moved.episodeStart == 4700)
+}

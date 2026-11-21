@@ -89,3 +89,20 @@ public enum Alert: Codable, Sendable, Equatable {
         }
     }
 }
+
+extension Alert {
+    /// The same alert as if raised at `time`, for alerts replayed from a fixture into the running app.
+    public func restamped(to time: TimeInterval) -> Alert {
+        switch self {
+        case .thrashing(var alert):
+            let elapsed = alert.time - alert.episodeStart
+            alert.time = time
+            alert.episodeStart = time - elapsed
+            return .thrashing(alert)
+        case .disk(var alert):
+            alert.time = time
+            alert.forecast.time = time
+            return .disk(alert)
+        }
+    }
+}

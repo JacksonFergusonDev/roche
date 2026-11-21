@@ -18,5 +18,6 @@ Checks that automated tests can't cover. Record the date, macOS version and resu
 ## App
 
 - Each notification type fires from the Settings test button, and each action button works.
+  - 2026-11-21, macOS 27.2.1: not yet passing. Notification authorization is refused (see [notifications](notifications.md)). `rochectl replay --post` reached the running app: both thrashing alerts from `thrashing-synthetic.jsonl` were received and saved, and `rochectl alerts` listed them.
 - Launch at login survives a logout and login.
 - Footprint: after an hour of normal use, Roche's average CPU is under 0.5% and its memory under 50 MB (Activity Monitor or `top -pid`).
