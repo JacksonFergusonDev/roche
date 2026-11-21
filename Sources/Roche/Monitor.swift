@@ -266,6 +266,24 @@ actor Monitor {
         )
     }
 
+    // MARK: State shared with the attributor
+
+    func state(_ key: String) async -> String? {
+        try? await store?.state(key)
+    }
+
+    func setState(_ key: String, _ value: String) async {
+        try? await store?.setState(key, value)
+    }
+
+    func latestBucketSizes() async -> [BucketSize] {
+        (try? await store?.latestBucketSizes()) ?? []
+    }
+
+    func bucketEvents(since: TimeInterval) async -> [BucketEventCount] {
+        (try? await store?.bucketEvents(since: since)) ?? []
+    }
+
     // MARK: Commands from the UI
 
     func update(settings: RocheSettings) async {

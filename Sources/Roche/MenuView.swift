@@ -67,6 +67,7 @@ struct Notice: View {
     var text: String
     var button: String?
     var action: () -> Void
+    var dismiss: (() -> Void)?
 
     var body: some View {
         HStack(alignment: .top) {
@@ -74,6 +75,11 @@ struct Notice: View {
             Text(text).font(.callout).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if let button { Button(button, action: action).controlSize(.small) }
+            if let dismiss {
+                Button(action: dismiss) { Image(systemName: "xmark") }
+                    .buttonStyle(.borderless)
+                    .help("Don't show this again")
+            }
         }
         .padding(8)
         .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
@@ -338,10 +344,20 @@ struct DiskSection: View {
                     .font(.caption).foregroundStyle(.secondary)
                 }
                 if !report.unreadable.isEmpty {
-                    Notice(
-                        text:
-                            "Roche couldn't read \(report.unreadable.count) folder\(report.unreadable.count == 1 ? "" : "s") without Full Disk Access, so their size is a lower bound.",
-                        button: "Open Settings", action: SystemActions.openFullDiskAccessSettings)
+                    if model.showFullDiskAccessHint {
+                        Notice(
+                            text:
+                                "Roche couldn't read \(report.unreadable.count) folder\(report.unreadable.count == 1 ? "" : "s") without Full Disk Access, so their size is a lower bound.",
+                            button: "Open Settings",
+                            action: {
+                                model.dismissFullDiskAccessHint()
+                                SystemActions.openFullDiskAccessSettings()
+                            },
+                            dismiss: model.dismissFullDiskAccessHint)
+                    } else {
+                        Text("\(report.unreadable.count) folders are partly unreadable without Full Disk Access.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
             Text("Sizes are allocated space. APFS clones and hard links can make them overcount.")

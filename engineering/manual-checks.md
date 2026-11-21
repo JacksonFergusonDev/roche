@@ -11,7 +11,9 @@ Checks that automated tests can't cover. Record the date, macOS version and resu
 ## Disk
 
 - Readings match Finder and `df -h /System/Volumes/Data`.
-- Attribution: `mkfile -n 5g ~/Downloads/roche-test.bin` (or copy a large file there), wait two sizing passes, and confirm `rochectl disk --window 1h` lists `~/Downloads` with about 5 GB of growth. Delete the file afterwards.
+- Attribution: write a few GB to `~/Downloads/roche-test.bin` with `dd if=/dev/zero of=~/Downloads/roche-test.bin bs=1m count=3000` (not `mkfile -n`, which allocates no blocks, so allocated size doesn't grow), wait for the next sizing of `~/Downloads`, and confirm `rochectl disk --window 1h` lists `~/Downloads` with the growth. Delete the file afterwards.
+  - 2026-11-21, macOS 27.2.1: passed. A 3.1 GB test file plus a 3.0 GB zip the user saved at the same time showed as `~/Downloads +6.1 GB`, first in the list. Free space fell 9.0 GB in that hour and folder growth explained 6.1 GB. The test file was deleted. Getting there took four fixes to sizing order (see [attribution cost](decisions/attribution-cost.md)).
+- Forecast: on 2026-11-21 (macOS 27.2.1) real activity drove free space from 14 GB to 4.7 GB within an hour, and Roche raised "full in about 13 minutes" and "full in about 5 minutes" alerts (seen in `rochectl alerts`; notification delivery is still blocked). The deliberate test below hasn't been run.
 - Forecast: write a large file steadily (for example `dd if=/dev/zero of=~/Downloads/roche-fill.bin bs=1m count=20000`) on a test setup with lowered thresholds, and confirm the time-to-full alert. Delete the file afterwards.
 - Full Disk Access: with access off, confirm unreadable buckets are reported and the hint opens the right Settings pane.
 

@@ -11,3 +11,5 @@ Notes for working on Roche. [SPEC.md](../SPEC.md) is the build contract.
   - [Disk forecast robustness](decisions/disk-forecast.md)
   - [Naming deviations](decisions/naming.md)
   - [App shell](decisions/app-shell.md)
+  - [Bucket depth rules](decisions/bucketing.md)
+  - [Keeping disk attribution cheap](decisions/attribution-cost.md)

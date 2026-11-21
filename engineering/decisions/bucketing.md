@@ -1,0 +1,36 @@
+# Bucket depth rules
+
+SPEC.md leaves open how deep to cut paths outside the home folder. A bucket should name something a person recognises and could act on, without splitting one cause across many rows.
+
+## Anywhere
+
+- A project artifact folder (`node_modules`, `.venv`, `venv`, `.build`, `DerivedData`, `Pods`, `.gradle`) is a bucket of its own, cut just after that component: `~/Developer/app/node_modules`.
+
+## Inside the home folder
+
+| Path | Bucket |
+| --- | --- |
+| `~/Library/Caches/<app>/…`, `Containers`, `Group Containers`, `Logs`, `Mail`, `Application Support/<app>` | the third component, for example `~/Library/Caches/com.apple.Safari` |
+| `~/Library/Developer/Xcode/<x>/…` | `~/Library/Developer/Xcode/<x>` (DerivedData, Archives, iOS DeviceSupport) |
+| `~/Library/Developer/<x>/…` | `~/Library/Developer/<x>` (CoreSimulator) |
+| `~/Library/Application Support/MobileSync/Backup/…` | that folder |
+| `~/Downloads`, `~/Desktop`, `~/.Trash`, `~/Movies`, `~/Music`, `~/Pictures` | the folder itself |
+| `~/.cache/<x>`, `~/.cargo/<x>` and similar tool folders | two components, for example `~/.cargo/registry` |
+| other dot folders | the folder itself, for example `~/.npm` |
+| anything else | two components, for example `~/Developer/roche` |
+
+## Outside the home folder
+
+| Path | Bucket | Why |
+| --- | --- | --- |
+| `/Library/<x>/<y>/…` | three components, `/Library/Caches/com.apple.x` | mirrors the home Library rules |
+| `/Applications/<name>.app/…` | the app bundle | an app is what you'd delete |
+| `/private/var/<x>/…` | `/private/var/<x>` | `vm` (swap, sleep image), `folders` (per-user temp), `log` are each one cause |
+| `/opt/…`, `/usr/…`, `/Users/…` | three components, `/opt/homebrew/Cellar` | Homebrew's Cellar and caches separate |
+| anything else | two components | |
+
+FSEvents on the data volume reports paths under `/System/Volumes/Data`; that prefix is stripped first. Roche's own Application Support folder and the system's index folders (`.fseventsd`, `.Spotlight-V100`, `.DocumentRevisions-V100`) are ignored, since Roche writes its database every minute and the indexes follow every other change.
+
+Root-owned buckets under `/private/var` and `/Library` usually can't be read without Full Disk Access or root; they are recorded as unreadable with what could be counted.
+
+Revisit when growth reports show one real cause split over several rows, or unrelated causes merged into one.
