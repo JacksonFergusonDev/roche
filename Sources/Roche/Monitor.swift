@@ -1,0 +1,300 @@
+import Foundation
+import RocheCore
+import os
+
+/// What the menu shows. Rebuilt after every sampling tick.
+struct MonitorSnapshot: Sendable {
+    var memory: MemorySample?
+    var thrashingState: ThrashingState = .calm
+    var swapWindowRate: Double = 0
+    var apps: [AlertApp] = []
+    var disk: DiskSample?
+    var forecast: DiskForecast?
+    var diskState: DiskState = .ok
+    var diskReason: DiskAlertReason?
+    var growth: GrowthReport?
+    var snapshotCount: Int?
+    var recentAlerts: [StoredAlert] = []
+    var snoozedUntil: TimeInterval?
+    var freeHistory: [DiskSample] = []
+    var storageError: String?
+
+    var isAlerting: Bool { thrashingState == .thrashing || diskState == .alert }
+}
+
+/// Owns the samplers, the database and the engine, and runs them on timers off the main actor.
+actor Monitor {
+    private let log = Logger(subsystem: Roche.logSubsystem, category: "monitor")
+    private let memorySampler = DarwinMemorySampler()
+    private let processSampler = DarwinProcessSampler()
+    private let diskSampler = VolumeDiskSampler()
+    private let schedule = SamplingSchedule()
+    private let store: Store?
+    private var engine: MonitorEngine
+    private var previousReading: MemoryReading?
+    private var lastAppSample: TimeInterval?
+    private var lastDiskSample: TimeInterval?
+    private var lastPrune: TimeInterval = 0
+    private var pending = SampleBatch()
+    private var lastFlush: TimeInterval = 0
+    private var persistedStates: [String: String] = [:]
+    private var timers: [DispatchSourceTimer] = []
+    private var pressureSource: DispatchSourceMemoryPressure?
+    private var storageError: String?
+    private var recentAlerts: [StoredAlert] = []
+
+    private let onSnapshot: @Sendable (MonitorSnapshot) async -> Void
+    private let onAlert: @Sendable (Alert) async -> Void
+
+    init(
+        settings: RocheSettings, isQuittable: @escaping @Sendable (AppGroup) -> Bool,
+        onSnapshot: @escaping @Sendable (MonitorSnapshot) async -> Void,
+        onAlert: @escaping @Sendable (Alert) async -> Void
+    ) {
+        var engine = MonitorEngine(settings: settings)
+        engine.isQuittable = isQuittable
+        self.engine = engine
+        self.onSnapshot = onSnapshot
+        self.onAlert = onAlert
+        do {
+            store = try Store()
+        } catch {
+            store = nil
+            storageError = "Roche can't open its database: \(error)"
+            Logger(subsystem: Roche.logSubsystem, category: "monitor").error("store open failed: \(error)")
+        }
+    }
+
+    // MARK: Lifecycle
+
+    func start() async {
+        await seedFromHistory()
+        let queue = DispatchQueue(label: "me.jacksonferguson.roche.monitor", qos: .utility)
+        timers = [
+            makeTimer(queue: queue, interval: schedule.memoryInterval, leeway: .seconds(1)) { await $0.memoryTick() },
+            makeTimer(queue: queue, interval: schedule.diskInterval, leeway: .seconds(10)) { await $0.diskTick() },
+        ]
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical], queue: queue)
+        source.setEventHandler { [weak self] in
+            Task { await self?.memoryTick() }
+        }
+        source.resume()
+        pressureSource = source
+        await memoryTick()
+        await diskTick()
+    }
+
+    func stop() async {
+        timers.forEach { $0.cancel() }
+        timers.removeAll()
+        pressureSource?.cancel()
+        await flush(force: true)
+    }
+
+    private nonisolated func makeTimer(
+        queue: DispatchQueue, interval: TimeInterval, leeway: DispatchTimeInterval,
+        _ action: @escaping @Sendable (Monitor) async -> Void
+    ) -> DispatchSourceTimer {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + interval, repeating: interval, leeway: leeway)
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            Task { await action(self) }
+        }
+        timer.resume()
+        return timer
+    }
+
+    private func seedFromHistory() async {
+        guard let store else { return }
+        let now = Date().timeIntervalSince1970
+        do {
+            let apps = try await store.appSamples(since: now - 75 * 60)
+            let disk = try await store.diskSamples(since: now - 25 * 3600)
+            let buckets = try await store.bucketSizes(since: now - 25 * 3600)
+            let snapshots = try await store.latestSnapshotCount()?.count
+            engine.seed(apps: apps, disk: disk, buckets: buckets, snapshots: snapshots)
+            if let json = try await store.state("disk.notice"), !json.isEmpty,
+                let memory = try? JSONDecoder().decode(MonitorEngine.DiskMemory.self, from: Data(json.utf8))
+            {
+                engine.restore(memory, now: now)
+            }
+            if let snooze = try await store.state("snooze.until").flatMap(Double.init), snooze > now {
+                engine.snoozeAll(until: snooze)
+            }
+            recentAlerts = try await store.alerts(since: now - 86_400, limit: 20)
+        } catch {
+            log.error("seed failed: \(error)")
+        }
+    }
+
+    // MARK: Ticks
+
+    private func memoryTick() async {
+        do {
+            let reading = try memorySampler.read()
+            defer { previousReading = reading }
+            // A pressure event can arrive right after a timer tick; skip readings too close to compute rates.
+            guard let previous = previousReading, reading.time - previous.time >= 1,
+                let sample = MemorySample(from: previous, to: reading)
+            else { return }
+            pending.memory.append(sample)
+            var alerts = engine.ingest(sample)
+            if schedule.appsDue(now: reading.time, last: lastAppSample, pressure: reading.pressure) {
+                let (processes, skipped) = processSampler.read()
+                let apps = AppSample(
+                    time: reading.time, groups: AppGrouping.topGroups(processes, limit: 20),
+                    skippedProcesses: skipped)
+                lastAppSample = reading.time
+                pending.apps.append(apps)
+                alerts += engine.ingest(apps)
+            }
+            await handle(alerts)
+            await flush(force: false)
+            await publish()
+        } catch {
+            log.error("memory sample failed: \(error)")
+        }
+    }
+
+    private func diskTick() async {
+        do {
+            let sample = try diskSampler.read()
+            lastDiskSample = sample.time
+            pending.disk.append(sample)
+            await handle(engine.ingest(sample))
+            await flush(force: false)
+            await pruneIfDue(now: sample.time)
+            await publish()
+        } catch {
+            log.error("disk sample failed: \(error)")
+        }
+    }
+
+    /// Bucket sizes and snapshot counts arrive from the attribution side.
+    func record(bucketSizes: [BucketSize], events: [BucketEventCount], snapshots: SnapshotCount?) async {
+        engine.ingest(bucketSizes)
+        if let snapshots { engine.ingest(snapshots) }
+        pending.bucketSizes += bucketSizes
+        pending.bucketEvents += events
+        if let snapshots { pending.snapshots.append(snapshots) }
+    }
+
+    private func handle(_ alerts: [Alert]) async {
+        for alert in alerts {
+            await onAlert(alert)
+            await save(alert)
+        }
+    }
+
+    func save(_ alert: Alert) async {
+        guard let store else { return }
+        let message = MessageWriter().message(for: alert)
+        do {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            let payload = String(decoding: try encoder.encode(alert), as: UTF8.self)
+            try await store.recordAlert(
+                time: alert.time, kind: alert.kind.rawValue, title: message.title, body: message.body,
+                payload: payload)
+            recentAlerts = try await store.alerts(since: Date().timeIntervalSince1970 - 86_400, limit: 20)
+        } catch {
+            log.error("saving alert failed: \(error)")
+        }
+    }
+
+    private func flush(force: Bool) async {
+        guard let store else { return }
+        let now = Date().timeIntervalSince1970
+        guard force || now - lastFlush >= 60 else { return }
+        lastFlush = now
+        let batch = pending
+        pending = SampleBatch()
+        do {
+            try await store.write(batch)
+            let notice = engine.diskMemory.flatMap { try? JSONEncoder().encode($0) }
+            let states = [
+                "thrashing.state": engine.thrashing.state.rawValue,
+                "disk.state": engine.disk.state.rawValue + (engine.disk.reason.map { " (\($0.rawValue))" } ?? ""),
+                "disk.notice": notice.map { String(decoding: $0, as: UTF8.self) } ?? "",
+            ]
+            for (key, value) in states where persistedStates[key] != value {
+                try await store.setState(key, value)
+                persistedStates[key] = value
+            }
+            storageError = nil
+        } catch {
+            storageError = "Roche couldn't save its history: \(error)"
+            log.error("flush failed: \(error)")
+        }
+    }
+
+    private func pruneIfDue(now: TimeInterval) async {
+        guard let store, now - lastPrune >= 3600 else { return }
+        lastPrune = now
+        do {
+            let report = try await store.prune(now: now)
+            try await store.optimize()
+            log.info("pruned \(report.rowsDeleted) rows, rolled up \(report.hoursRolledUp) hours")
+        } catch {
+            log.error("prune failed: \(error)")
+        }
+    }
+
+    private func publish() async {
+        await onSnapshot(snapshot())
+    }
+
+    func snapshot() -> MonitorSnapshot {
+        let now = Date().timeIntervalSince1970
+        let growth = engine.appGrowth()
+        return MonitorSnapshot(
+            memory: engine.latestMemory,
+            thrashingState: engine.thrashing.state,
+            swapWindowRate: engine.thrashing.averageSwapRate,
+            apps: (engine.latestApps?.groups ?? []).prefix(5).map { AlertApp(group: $0, growth: growth[$0.key]) },
+            disk: engine.latestDisk,
+            forecast: engine.latestForecast,
+            diskState: engine.disk.state,
+            diskReason: engine.disk.reason,
+            growth: engine.growthReport(window: 3 * 3600, now: now),
+            snapshotCount: engine.snapshotCount,
+            recentAlerts: recentAlerts,
+            snoozedUntil: engine.snoozedUntil.values.max().flatMap { $0 > now ? $0 : nil },
+            freeHistory: engine.diskHistory(window: 6 * 3600),
+            storageError: storageError
+        )
+    }
+
+    // MARK: Commands from the UI
+
+    func update(settings: RocheSettings) async {
+        engine.settings = settings
+        await publish()
+    }
+
+    func snooze(_ kind: AlertKind?, for duration: TimeInterval) async {
+        let until = Date().timeIntervalSince1970 + duration
+        if let kind {
+            engine.snooze(kind, until: until)
+        } else {
+            engine.snoozeAll(until: until)
+            try? await store?.setState("snooze.until", String(until))
+        }
+        await publish()
+    }
+
+    func endSnooze() async {
+        engine.endSnooze()
+        try? await store?.setState("snooze.until", "0")
+        await publish()
+    }
+
+    /// Alerts describing the current state, for the Settings test button.
+    func testAlerts() -> [Alert] {
+        let now = Date().timeIntervalSince1970
+        var alerts: [Alert] = [.thrashing(engine.currentThrashingAlert(now: now))]
+        if let disk = engine.currentDiskAlert(now: now) { alerts.append(.disk(disk)) }
+        return alerts
+    }
+}

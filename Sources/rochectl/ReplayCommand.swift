@@ -13,12 +13,20 @@ struct Replay: ParsableCommand {
     var swapThreshold: Double?
     @Flag(help: "Also list detector state changes.")
     var transitions = false
+    @Flag(
+        help: ArgumentHelp(
+            "Send each alert to the running Roche app, which posts it as a notification.",
+            discussion:
+                "The app listens only when its DebugAlerts default is on: defaults write me.jacksonferguson.roche DebugAlerts -bool true"
+        ))
+    var post = false
 
     func run() throws {
         let records = try FixtureCodec.load(URL(fileURLWithPath: (fixture as NSString).expandingTildeInPath))
         var settings = RocheSettings()
         if let swapThreshold { settings.thrashing.swapRate = swapThreshold * 1024 * 1024 }
         let result = RocheCore.Replay.run(records, settings: settings)
+        if post { try Self.post(result.events.map(\.alert)) }
         if output.json { return try Output.json(result) }
 
         print(
@@ -38,6 +46,18 @@ struct Replay: ParsableCommand {
             print("          \(event.message.body)")
             print("          [\(event.message.actionTitles.joined(separator: "] ["))]")
         }
+    }
+
+    static func post(_ alerts: [Alert]) throws {
+        let encoder = JSONEncoder()
+        for alert in alerts {
+            let json = String(decoding: try encoder.encode(alert), as: UTF8.self)
+            DistributedNotificationCenter.default().postNotificationName(
+                Notification.Name("me.jacksonferguson.roche.debug.alert"), object: json, userInfo: nil,
+                deliverImmediately: true)
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        Output.note("Sent \(alerts.count) alerts to the Roche app.")
     }
 
     static func clock(_ offset: TimeInterval) -> String {

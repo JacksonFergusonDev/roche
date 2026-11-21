@@ -36,6 +36,13 @@ public struct DiskDetector: Sendable {
         self.thresholds = thresholds
     }
 
+    /// Restores an alert that was active before a restart, so it isn't raised (and notified) again.
+    public mutating func restore(reason: DiskAlertReason) {
+        state = .alert
+        self.reason = reason
+        clearSince = nil
+    }
+
     /// The reasons that hold for a forecast, strongest first.
     public func reasons(for forecast: DiskForecast) -> [DiskAlertReason] {
         var reasons: [DiskAlertReason] = []

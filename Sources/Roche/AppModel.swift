@@ -1,0 +1,135 @@
+import AppKit
+import Observation
+import RocheCore
+import os
+
+/// The app's state on the main actor: the latest snapshot for the menu, settings, and the actions buttons call.
+@MainActor
+@Observable
+final class AppModel {
+    enum Section: String, CaseIterable {
+        case overview, memory, disk
+    }
+
+    private(set) var snapshot = MonitorSnapshot()
+    var section: Section = .overview
+    private(set) var notificationsAllowed = true
+    private(set) var loginItemEnabled = LoginItem.isEnabled
+    private(set) var loginItemError: String?
+    private(set) var sendingTest = false
+    /// The watchlist path being typed in Settings. Kept here because SwiftUI's `@State` macro needs Xcode's plugins.
+    var watchlistDraft = ""
+    var settings: RocheSettings {
+        didSet {
+            guard settings != oldValue else { return }
+            saveSettings()
+            notifier.writer = MessageWriter(
+                activityMonitorName: SystemActions.activityMonitorName(bundleID: settings.activityMonitorBundleID))
+            let settings = settings
+            Task { await monitor?.update(settings: settings) }
+            onSettingsChange?(settings)
+        }
+    }
+
+    /// Set by the app delegate: shows the popover at a section.
+    var showPopover: ((Section) -> Void)?
+    var onSettingsChange: ((RocheSettings) -> Void)?
+
+    private let notifier = Notifier()
+    private(set) var monitor: Monitor?
+    private let log = Logger(subsystem: Roche.logSubsystem, category: "app")
+    private static let settingsKey = "settings"
+
+    init() {
+        settings = UserDefaults.standard.data(forKey: Self.settingsKey).map(RocheSettings.decode) ?? RocheSettings()
+        notifier.writer = MessageWriter(
+            activityMonitorName: SystemActions.activityMonitorName(bundleID: settings.activityMonitorBundleID))
+    }
+
+    func start() async {
+        // Ask for notification permission alongside monitoring; the prompt waits for the user.
+        Task { notificationsAllowed = await notifier.requestAuthorization() }
+        let monitor = Monitor(
+            settings: settings,
+            isQuittable: SystemActions.isQuittable,
+            onSnapshot: { [weak self] snapshot in await self?.apply(snapshot) },
+            onAlert: { [weak self] alert in await self?.notifier.post(alert) }
+        )
+        self.monitor = monitor
+        await monitor.start()
+    }
+
+    func stop() async {
+        await monitor?.stop()
+    }
+
+    private func apply(_ snapshot: MonitorSnapshot) {
+        self.snapshot = snapshot
+    }
+
+    func refreshPermissions() async {
+        notificationsAllowed = await notifier.isAuthorized()
+        loginItemEnabled = LoginItem.isEnabled
+    }
+
+    private func saveSettings() {
+        if let data = try? JSONEncoder().encode(settings) {
+            UserDefaults.standard.set(data, forKey: Self.settingsKey)
+        }
+    }
+
+    // MARK: Actions
+
+    func perform(_ action: AlertAction) {
+        switch action {
+        case .quit(_, let bundlePath):
+            SystemActions.quit(bundlePath: bundlePath)
+        case .openActivityMonitor:
+            SystemActions.openActivityMonitor(bundleID: settings.activityMonitorBundleID)
+        case .showDetails(let kind):
+            showPopover?(kind == .thrashing ? .memory : .disk)
+        case .snooze(let kind):
+            let duration = settings.snoozeDuration
+            Task { await monitor?.snooze(kind, for: duration) }
+        case .reveal(let path):
+            SystemActions.reveal(path: path)
+        }
+    }
+
+    func snoozeAll() {
+        let duration = settings.snoozeDuration
+        Task { await monitor?.snooze(nil, for: duration) }
+    }
+
+    func endSnooze() {
+        Task { await monitor?.endSnooze() }
+    }
+
+    func setLoginItem(_ enabled: Bool) {
+        do {
+            try LoginItem.set(enabled)
+            loginItemError = LoginItem.needsApproval ? "Allow Roche in System Settings › General › Login Items." : nil
+        } catch {
+            loginItemError = "Couldn't change the login item: \(error.localizedDescription)"
+        }
+        loginItemEnabled = LoginItem.isEnabled
+    }
+
+    /// Posts a notification of each kind describing the current state, marked as a test.
+    func sendTestNotifications() async {
+        sendingTest = true
+        defer { sendingTest = false }
+        if !notificationsAllowed { notificationsAllowed = await notifier.requestAuthorization() }
+        guard let monitor else { return }
+        for alert in await monitor.testAlerts() {
+            await notifier.post(alert, test: true)
+        }
+    }
+
+    /// Posts an alert from outside (the debug channel used by `rochectl replay --post`).
+    func postExternal(_ alert: Alert) async {
+        let alert = alert.restamped(to: Date().timeIntervalSince1970)
+        await notifier.post(alert)
+        await monitor?.save(alert)
+    }
+}
