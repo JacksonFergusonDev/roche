@@ -6,7 +6,7 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 ## State of the project
 
-- M0 done: the skeleton builds, tests, bundles (`just bundle` gives an ad hoc signed `build/Roche.app`) and passes the prek hooks. `rochectl` uses `swift-argument-parser`.
+- M0 done: the skeleton builds, tests, bundles (`just bundle` gives `build/Roche.app`, signed with the local identity from `just signing` or ad hoc without it) and passes the prek hooks. `rochectl` uses `swift-argument-parser`.
 - M1 to M3 done: memory, process and disk samplers (`rochectl sample`, `rochectl memory`, `rochectl record`); SQLite storage with migrations, rollups and retention (`rochectl status`, `prune`, `db-path`); the thrashing state machine, disk forecast and detector, growth report, alert text and notification policy in `MonitorEngine` (`rochectl replay`). Fixtures cover a recorded calm baseline and generated thrashing, flapping and disk cases.
 - M4 done except notification delivery: the menu bar app samples on timers in a `Monitor` actor, stores history, shows a popover (Overview, Memory, Disk), posts alerts through `UNUserNotificationCenter` with Quit, Reveal, Show details and Snooze actions, and has a Settings window with thresholds, watchlist, activity monitor and launch at login.
 - M6 done except the real-thrashing retune (see Current).
@@ -15,12 +15,14 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 ## Current
 
-- M6 merged (PR 4): README, footprint under the goal (0.28% CPU awake, 24 to 28 MB), and stall recovery in three layers ([self-recovery](engineering/decisions/self-recovery.md)). Every milestone in SPEC.md is done except one M6 item: retuning thrashing against a real episode, which needs a recording from the user.
+- M6 merged (PR 4): README, footprint under the goal (0.28% CPU awake, 24 to 28 MB), and stall recovery in three layers ([self-recovery](engineering/decisions/self-recovery.md)).
+- Permissions and guardrails merged (PR 5): a setup window asks for notifications, Full Disk Access and open at login once; a stable signing identity keeps grants across rebuilds (verified on this Mac, see [permissions](engineering/decisions/permissions.md)); no guarded folder is read without Full Disk Access; [guardrails](engineering/decisions/guardrails.md) cap notifications, CPU, memory and history writes. Every milestone in SPEC.md is done except one M6 item: retuning thrashing against a real episode, which needs a recording from the user.
 
 ## Unresolved
 
 - Thrashing defaults come from a calm baseline only; a real thrashing episode is still needed. See [thresholds](engineering/decisions/thresholds.md).
-- Without Full Disk Access, about 850 container caches and the Trash can't be sized; they're reported as unreadable.
+- Without Full Disk Access, guarded folders are skipped and the Trash and some container caches are reported as unreadable. This Mac now has Full Disk Access.
+- After a restart, sizing catches up slowly because elapsed times per folder aren't saved, so every folder is treated as slow. Persisting them would fix it.
 - This Mac has 18 GB free on a 995 GB disk, under SPEC.md's floor (the larger of 10 GB and 5%), so Roche raises a disk alert as soon as it starts.
 
 ## Next
