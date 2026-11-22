@@ -66,6 +66,17 @@ public struct SizingWalk: Sendable {
         let clock = ContinuousClock()
         let start = clock.now
         defer { elapsed += (clock.now - start).seconds }
+        // Never make a cloud provider download placeholder folders: reading one would fetch it over the network, and
+        // a stalled provider would block this thread for good. With materialization off, placeholders fail with
+        // EDEADLK and are skipped. The policy is per thread, and this method doesn't suspend, so it stays on one.
+        let previousPolicy = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
+        setiopolicy_np(
+            IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+        defer {
+            if previousPolicy >= 0 {
+                setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, previousPolicy)
+            }
+        }
         let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 64 * 1024, alignment: 8)
         defer { buffer.deallocate() }
         while let directory = pending.popLast() {
@@ -76,7 +87,7 @@ public struct SizingWalk: Sendable {
     }
 
     private mutating func visit(_ directory: String, buffer: UnsafeMutableRawBufferPointer) {
-        let fd = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        let fd = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else {
             let error = errno
             if directory == path && error == ENOENT {

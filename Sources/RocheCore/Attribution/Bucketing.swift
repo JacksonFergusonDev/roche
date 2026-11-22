@@ -4,7 +4,8 @@ import Foundation
 /// and could clean up. See engineering/decisions/bucketing.md.
 public struct Bucketing: Sendable {
     public var home: String
-    /// Paths under these prefixes are ignored entirely (Roche's own database, for one).
+    /// Paths under these prefixes are ignored entirely: Roche's own database, other volumes, the sealed system, and
+    /// cloud folders whose placeholders would make the provider download them (or block) if walked.
     public var ignoredPrefixes: [String]
 
     /// Directory names that make their parent path a bucket of its own, wherever they appear.
@@ -17,6 +18,8 @@ public struct Bucketing: Sendable {
         self.ignoredPrefixes =
             ignoredPrefixes ?? [
                 home + "/Library/Application Support/Roche",
+                home + "/Library/CloudStorage", home + "/Library/Mobile Documents",
+                "/Volumes", "/System", "/dev", "/home", "/net", "/Network",
                 "/.fseventsd", "/.Spotlight-V100", "/.DocumentRevisions-V100", "/.TemporaryItems",
                 "/private/var/db/fseventsd",
             ]
@@ -30,9 +33,15 @@ public struct Bucketing: Sendable {
         return path
     }
 
-    public func bucket(for rawPath: String) -> String? {
+    /// Whether `rawPath` falls under an ignored prefix.
+    public func isIgnored(_ rawPath: String) -> Bool {
         let path = Self.normalize(rawPath)
-        if ignoredPrefixes.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { return nil }
+        return ignoredPrefixes.contains { path == $0 || path.hasPrefix($0 + "/") }
+    }
+
+    public func bucket(for rawPath: String) -> String? {
+        if isIgnored(rawPath) { return nil }
+        let path = Self.normalize(rawPath)
         let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         guard !parts.isEmpty else { return nil }
 

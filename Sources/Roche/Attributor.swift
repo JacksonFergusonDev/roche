@@ -30,9 +30,13 @@ actor Attributor {
     func start(settings: RocheSettings) async {
         brewCache = Watchlist.resolveBrewCache()
         apply(settings)
+        // Drop buckets recorded before their folders were ignored (cloud storage, other volumes).
+        let watched = Set(watchlist)
+        func kept(_ path: String) -> Bool { watched.contains(path) || !bucketing.isIgnored(path) }
         tracker.restore(
-            await monitor.latestBucketSizes(),
-            events: await monitor.bucketEvents(since: Date().timeIntervalSince1970 - 25 * 3600))
+            await monitor.latestBucketSizes().filter { kept($0.path) },
+            events: await monitor.bucketEvents(since: Date().timeIntervalSince1970 - 25 * 3600).filter { kept($0.path) }
+        )
 
         // Resume FSEvents from the saved event ID when the volume's event database is the same one.
         let uuid = FSEventStreamSource.volumeUUID()

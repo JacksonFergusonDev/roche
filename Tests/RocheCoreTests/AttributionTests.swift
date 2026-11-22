@@ -43,6 +43,11 @@ import Testing
         #expect(bucketing.bucket(for: "/Users/x/Library/Application Support/Roche") == nil)
         #expect(bucketing.bucket(for: "/System/Volumes/Data/.fseventsd") == nil)
         #expect(bucketing.bucket(for: "/") == nil)
+        #expect(bucketing.bucket(for: "/Users/x/Library/CloudStorage/GoogleDrive-a/My Drive/f.txt") == nil)
+        #expect(bucketing.bucket(for: "/Users/x/Library/Mobile Documents/com~apple~CloudDocs/f") == nil)
+        #expect(bucketing.bucket(for: "/Volumes/External/f") == nil)
+        #expect(bucketing.bucket(for: "/System/Volumes/Preboot/x") == nil)
+        #expect(bucketing.bucket(for: "/System/Volumes/Data/Users/x/Downloads/f") == "/Users/x/Downloads")
     }
 }
 

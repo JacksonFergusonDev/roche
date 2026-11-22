@@ -34,3 +34,7 @@ FSEvents on the data volume reports paths under `/System/Volumes/Data`; that pre
 Root-owned buckets under `/private/var` and `/Library` usually can't be read without Full Disk Access or root; they are recorded as unreadable with what could be counted.
 
 Revisit when growth reports show one real cause split over several rows, or unrelated causes merged into one.
+
+## Ignored folders
+
+Roche never buckets or walks cloud storage (`~/Library/CloudStorage`, `~/Library/Mobile Documents`), other volumes (`/Volumes`), the sealed system (`/System`, after `/System/Volumes/Data` is stripped) or the automount points (`/home`, `/net`, `/Network`). Free space on the boot volume doesn't depend on other volumes, and a cloud folder full of placeholders would make the provider download it when read. On 2026-11-21 a walk of the Google Drive folder blocked in `open()` and held up all sizing for over an hour. As a second guard, `SizingWalk` turns off placeholder materialization for its thread (`IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES`), so a placeholder anywhere else fails fast and is skipped instead of being fetched, and it opens with `O_NONBLOCK`. Buckets recorded before this are dropped on restore.
