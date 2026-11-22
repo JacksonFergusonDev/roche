@@ -212,7 +212,8 @@ actor Attributor {
     private func finish(_ walk: SizingWalk, now: TimeInterval) -> BucketSize {
         let result = walk.result
         tracker.sized(result.path, at: now, elapsed: result.elapsed)
-        return BucketSize(time: now, path: result.path, bytes: result.bytes, status: result.status)
+        return BucketSize(
+            time: now, path: result.path, bytes: result.bytes, status: result.status, elapsed: result.elapsed)
     }
 
     private func saveEventID() async {

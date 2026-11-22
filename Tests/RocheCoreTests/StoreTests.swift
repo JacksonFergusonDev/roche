@@ -20,6 +20,20 @@ import Testing
         #expect(try await reopened.memorySamples(since: 0).count == 1)
     }
 
+    @Test func sizesWrittenBeforeElapsedWasStoredReadBackWithoutIt() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.file("roche.sqlite")
+        do {
+            let database = try SQLiteDatabase(path: url.path)
+            try Migrations.migrate(database, migrations: Array(Migrations.all.prefix(1)))
+            try database.execute(
+                "INSERT INTO buckets (id, path) VALUES (1, '/a'); INSERT INTO bucket_sizes VALUES (5, 1, 100, 0);")
+        }
+        let store = try Store(url: url)
+        #expect(await store.schemaVersion == Migrations.all.count)
+        #expect(try await store.latestBucketSizes() == [BucketSize(time: 5, path: "/a", bytes: 100, status: .ok)])
+    }
+
     @Test func migrationsApplyInOrderFromTheStoredVersion() throws {
         let directory = try TemporaryDirectory()
         let database = try SQLiteDatabase(path: directory.file("m.sqlite").path)
@@ -103,8 +117,10 @@ import Testing
         #expect(try await store.bucketEvents(since: 0) == [BucketEventCount(hour: 0, path: "~/Downloads", events: 7)])
         #expect(try await store.latestSnapshotCount() == SnapshotCount(time: 5, count: 2))
         try await store.write(
-            SampleBatch(bucketSizes: [BucketSize(time: 9, path: "~/Downloads", bytes: 300, status: .ok)]))
+            SampleBatch(bucketSizes: [BucketSize(time: 9, path: "~/Downloads", bytes: 300, status: .ok, elapsed: 0.25)])
+        )
         #expect(try await store.latestBucketSizes().map(\.bytes) == [300])
+        #expect(try await store.latestBucketSizes().map(\.elapsed) == [0.25])
     }
 
     @Test func alertsAndStateRoundTrip() async throws {

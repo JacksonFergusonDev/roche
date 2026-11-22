@@ -59,6 +59,10 @@ uninstall:
 ctl *args:
     swift run rochectl {{ args }}
 
+# Cause real swap thrashing for a few minutes, then let go (see engineering/manual-checks.md). Save your work first.
+thrash *args:
+    {{ script_python }} memory_hog.py {{ args }}
+
 # Stream the app's log
 logs:
     log stream --level debug --predicate 'subsystem == "me.jacksonferguson.roche"'

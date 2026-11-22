@@ -95,7 +95,11 @@ enum Migrations {
             key TEXT NOT NULL PRIMARY KEY,
             value TEXT NOT NULL
         ) WITHOUT ROWID;
+        """,
+        // 2: how long each sizing took, so a restart doesn't treat every folder as slow
         """
+        ALTER TABLE bucket_sizes ADD COLUMN elapsed REAL;
+        """,
     ]
 
     /// Applies any migrations newer than the database's `user_version`. Each runs in its own transaction.
