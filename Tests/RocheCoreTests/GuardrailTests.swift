@@ -20,13 +20,23 @@ import Testing
         #expect(access.skipped.isEmpty)
     }
 
-    @Test func probeReadsThePrivacyDatabase() throws {
-        let home = try TemporaryDirectory()
-        #expect(!FolderAccess.probeFullDiskAccess(home: home.url.path))
-        let folder = home.url.path + "/Library/Application Support/com.apple.TCC"
-        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
-        try Data().write(to: URL(fileURLWithPath: folder + "/TCC.db"))
-        #expect(FolderAccess.probeFullDiskAccess(home: home.url.path))
+    @Test func probeSucceedsWhenAnyPrivacyDatabaseOpens() throws {
+        let dir = try TemporaryDirectory()
+        let system = dir.url.path + "/system/TCC.db"
+        let user = dir.url.path + "/user/TCC.db"
+        #expect(!FolderAccess.probeFullDiskAccess(candidates: [system, user]))
+
+        // Recent macOS versions have only the system database.
+        try FileManager.default.createDirectory(atPath: dir.url.path + "/system", withIntermediateDirectories: true)
+        try Data().write(to: URL(fileURLWithPath: system))
+        #expect(FolderAccess.probeFullDiskAccess(candidates: [system, user]))
+        #expect(FolderAccess.probeFullDiskAccess(candidates: [user, system]))
+    }
+
+    @Test func probeChecksTheSystemDatabaseFirst() {
+        let files = FolderAccess.probeFiles(home: "/Users/x")
+        #expect(files.first == "/Library/Application Support/com.apple.TCC/TCC.db")
+        #expect(files.contains("/Users/x/Library/Application Support/com.apple.TCC/TCC.db"))
     }
 }
 

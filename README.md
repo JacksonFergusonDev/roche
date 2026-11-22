@@ -38,7 +38,7 @@ just install
 A setup window asks for everything Roche needs in one place, so you aren't interrupted by prompts later:
 
 1. **Notifications**, so Roche can warn you. Without them it can only warn you in its menu.
-2. **Full Disk Access**, so Roche can see which folders are growing, including Downloads, Documents and app data. It reads folder sizes only, never what's in your files. Turn on Roche in the list that opens; if it isn't there, drag it in from the Finder window the setup opens. Without it, Roche skips those folders and still warns you about memory and free space.
+2. **Full Disk Access**, so Roche can see which folders are growing, including Downloads, Documents and app data. It reads folder sizes only, never what's in your files. Turn on Roche in the list that opens; if it isn't there, drag it in from the Finder window the setup opens. If Roche was already in the list from a build made before `just signing`, remove it with the minus button and add it again, or macOS keeps refusing the old entry. Without it, Roche skips those folders and still warns you about memory and free space.
 3. **Open at login**, so Roche keeps watching after you restart.
 
 You can reopen the window from Settings › General › Permissions.

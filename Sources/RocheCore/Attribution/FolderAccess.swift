@@ -36,11 +36,28 @@ public struct FolderAccess: Sendable, Equatable {
     /// Folders a walk must not enter, because entering them would prompt.
     public var skipped: Set<String> { fullDiskAccess ? [] : Set(promptingFolders) }
 
-    /// Full Disk Access lets an app read the privacy database's folder, which is otherwise denied without a prompt.
+    /// Full Disk Access lets an app open the privacy databases, which are otherwise denied without a prompt.
     public static func probeFullDiskAccess(home: String = NSHomeDirectory()) -> Bool {
-        let fd = open(home + "/Library/Application Support/com.apple.TCC/TCC.db", O_RDONLY | O_CLOEXEC | O_NONBLOCK)
-        guard fd >= 0 else { return false }
-        close(fd)
-        return true
+        probeFullDiskAccess(candidates: probeFiles(home: home))
+    }
+
+    /// The system database comes first: recent macOS versions have no per-user one, so probing only that file
+    /// reported "not granted" even with access.
+    static func probeFiles(home: String) -> [String] {
+        [
+            "/Library/Application Support/com.apple.TCC/TCC.db",
+            home + "/Library/Application Support/com.apple.TCC/TCC.db",
+        ]
+    }
+
+    /// True when any candidate opens. A missing file says nothing about access, so the probe only fails when every
+    /// candidate is missing or denied.
+    static func probeFullDiskAccess(candidates: [String]) -> Bool {
+        candidates.contains { path in
+            let fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
+            guard fd >= 0 else { return false }
+            close(fd)
+            return true
+        }
     }
 }

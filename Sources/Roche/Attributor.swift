@@ -66,6 +66,8 @@ actor Attributor {
             Task { await self?.receive(batch) }
         }
         log.info("FSEvents started=\(started) resuming=\(since != nil)")
+        log.info(
+            "Full Disk Access \(self.access.fullDiskAccess ? "granted" : "not granted", privacy: .public) at launch")
 
         let timer = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
         timer.schedule(deadline: .now() + 20, repeating: 60, leeway: .seconds(15))
