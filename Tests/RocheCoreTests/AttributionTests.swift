@@ -208,7 +208,8 @@ import Testing
         try Data(repeating: 1, count: 50_000).write(
             to: URL(fileURLWithPath: root + "/Photos Library.photoslibrary/originals/p"))
         var walk = SizingWalk(path: root)
-        #expect(walk.run(until: nil))
+        let finished = walk.run(until: nil)
+        #expect(finished)
         #expect(walk.result.directories == 1)
         #expect(walk.result.status == .ok)
     }
