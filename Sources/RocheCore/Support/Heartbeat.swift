@@ -1,0 +1,59 @@
+import Dispatch
+import Foundation
+import Synchronization
+
+/// The last resort against a stall nobody foresaw: sampling and attribution beat after every tick, and a watcher on
+/// its own thread relaunches Roche when one stops beating. Specific guards (skipped folders, the sizing watchdog,
+/// subprocess timeouts) handle the known traps; this catches the rest.
+///
+/// Time is uptime, which stops while the Mac sleeps, so waking up never looks like a stall.
+public final class Heartbeat: Sendable {
+    public enum Component: String, Sendable, CaseIterable {
+        /// Memory and disk ticks, every few seconds.
+        case sampling
+        /// Attribution passes, once a minute.
+        case attribution
+
+        /// How long without a beat counts as stalled. Generous: a tick normally takes milliseconds, and a stuck
+        /// sizing walk is abandoned after 30 seconds without holding up the pass.
+        public var limit: TimeInterval {
+            switch self {
+            case .sampling: 5 * 60
+            case .attribution: 10 * 60
+            }
+        }
+    }
+
+    private let beats: Mutex<[Component: UInt64]>
+
+    public init(now: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        beats = Mutex(Dictionary(uniqueKeysWithValues: Component.allCases.map { ($0, now) }))
+    }
+
+    public func beat(_ component: Component, now: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        beats.withLock { $0[component] = now }
+    }
+
+    /// The first component that hasn't beaten within its limit, with how long it has been silent.
+    public func stalled(now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> (Component, TimeInterval)? {
+        beats.withLock { beats in
+            for component in Component.allCases {
+                guard let last = beats[component], now > last else { continue }
+                let silent = Double(now - last) / 1e9
+                if silent >= component.limit { return (component, silent) }
+            }
+            return nil
+        }
+    }
+}
+
+/// Whether a relaunch is allowed. At most one every six hours, so a stall that comes straight back after a relaunch
+/// can't turn into a relaunch loop.
+public struct RelaunchPolicy: Sendable {
+    public static let minimumGap: TimeInterval = 6 * 3600
+
+    public static func allowed(lastRelaunch: TimeInterval?, now: TimeInterval) -> Bool {
+        guard let lastRelaunch else { return true }
+        return now - lastRelaunch >= minimumGap || now < lastRelaunch
+    }
+}

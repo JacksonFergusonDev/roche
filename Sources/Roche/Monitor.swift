@@ -33,6 +33,7 @@ actor Monitor {
     private var engine: MonitorEngine
     private var previousReading: MemoryReading?
     private var lastAppSample: TimeInterval?
+    private var lastStoredAppSample: TimeInterval = 0
     private var lastDiskSample: TimeInterval?
     private var lastPrune: TimeInterval = 0
     private var pending = SampleBatch()
@@ -42,12 +43,15 @@ actor Monitor {
     private var pressureSource: DispatchSourceMemoryPressure?
     private var storageError: String?
     private var recentAlerts: [StoredAlert] = []
+    /// The menu's 3-hour growth report, rebuilt when new folder sizes arrive or a minute has passed.
+    private var cachedGrowth: (time: TimeInterval, report: GrowthReport)?
 
     private let onSnapshot: @Sendable (MonitorSnapshot) async -> Void
     private let onAlert: @Sendable (Alert) async -> Void
+    private let heartbeat: Heartbeat
 
     init(
-        settings: RocheSettings, isQuittable: @escaping @Sendable (AppGroup) -> Bool,
+        settings: RocheSettings, heartbeat: Heartbeat, isQuittable: @escaping @Sendable (AppGroup) -> Bool,
         onSnapshot: @escaping @Sendable (MonitorSnapshot) async -> Void,
         onAlert: @escaping @Sendable (Alert) async -> Void
     ) {
@@ -56,6 +60,7 @@ actor Monitor {
         self.engine = engine
         self.onSnapshot = onSnapshot
         self.onAlert = onAlert
+        self.heartbeat = heartbeat
         do {
             store = try Store()
         } catch {
@@ -131,6 +136,7 @@ actor Monitor {
     // MARK: Ticks
 
     private func memoryTick() async {
+        defer { heartbeat.beat(.sampling) }
         do {
             let reading = try memorySampler.read()
             defer { previousReading = reading }
@@ -146,7 +152,12 @@ actor Monitor {
                     time: reading.time, groups: AppGrouping.topGroups(processes, limit: 20),
                     skippedProcesses: skipped)
                 lastAppSample = reading.time
-                pending.apps.append(apps)
+                // Detection uses every sample; history only needs one a minute for 15- and 60-minute growth, which
+                // keeps 14 days of app samples near 12 MB even when pressure stays elevated for days.
+                if reading.time - lastStoredAppSample >= schedule.appInterval - 1 {
+                    lastStoredAppSample = reading.time
+                    pending.apps.append(apps)
+                }
                 alerts += engine.ingest(apps)
             }
             await handle(alerts)
@@ -158,6 +169,7 @@ actor Monitor {
     }
 
     private func diskTick() async {
+        defer { heartbeat.beat(.sampling) }
         do {
             let sample = try diskSampler.read()
             lastDiskSample = sample.time
@@ -174,6 +186,7 @@ actor Monitor {
     /// Bucket sizes and snapshot counts arrive from the attribution side.
     func record(bucketSizes: [BucketSize], events: [BucketEventCount], snapshots: SnapshotCount?) async {
         engine.ingest(bucketSizes)
+        if !bucketSizes.isEmpty { cachedGrowth = nil }
         if let snapshots { engine.ingest(snapshots) }
         pending.bucketSizes += bucketSizes
         pending.bucketEvents += events
@@ -247,6 +260,13 @@ actor Monitor {
 
     func snapshot() -> MonitorSnapshot {
         let now = Date().timeIntervalSince1970
+        let report: GrowthReport
+        if let cachedGrowth, now - cachedGrowth.time < 60 {
+            report = cachedGrowth.report
+        } else {
+            report = engine.growthReport(window: 3 * 3600, now: now)
+            cachedGrowth = (now, report)
+        }
         let growth = engine.appGrowth()
         return MonitorSnapshot(
             memory: engine.latestMemory,
@@ -257,7 +277,7 @@ actor Monitor {
             forecast: engine.latestForecast,
             diskState: engine.disk.state,
             diskReason: engine.disk.reason,
-            growth: engine.growthReport(window: 3 * 3600, now: now),
+            growth: report,
             snapshotCount: engine.snapshotCount,
             recentAlerts: recentAlerts,
             snoozedUntil: engine.snoozedUntil.values.max().flatMap { $0 > now ? $0 : nil },

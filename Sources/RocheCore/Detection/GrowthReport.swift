@@ -92,19 +92,35 @@ public struct GrowthReport: Codable, Sendable, Equatable {
 
     /// When a bucket and one inside it both grew, keep the inner one only if it explains most of the outer one's
     /// growth; otherwise keep the outer one. Avoids counting the same bytes twice.
+    ///
+    /// In byte order, every path starting with "folder/" forms one contiguous run, found by binary search. That keeps
+    /// this near-linear with the 400 or so buckets a real Mac has; the direct rule was cubic and cost a quarter second.
     static func removingNested(_ buckets: [BucketGrowth]) -> [BucketGrowth] {
-        var result = buckets
+        let order = buckets.indices.sorted { buckets[$0].path.utf8.lexicographicallyPrecedes(buckets[$1].path.utf8) }
+        let keys = order.map { Array(buckets[$0].path.utf8) }
+        var removed = Set<String>()
         for outer in buckets {
-            let inner = buckets.filter { $0.path != outer.path && $0.path.hasPrefix(outer.path + "/") }
+            let prefix = Array((outer.path + "/").utf8)
+            var low = 0
+            var high = keys.count
+            while low < high {
+                let mid = (low + high) / 2
+                if keys[mid].lexicographicallyPrecedes(prefix) { low = mid + 1 } else { high = mid }
+            }
+            var inner: [BucketGrowth] = []
+            while low < keys.count, keys[low].starts(with: prefix) {
+                inner.append(buckets[order[low]])
+                low += 1
+            }
             guard !inner.isEmpty else { continue }
             let innerGrowth = inner.map(\.change).filter { $0 > 0 }.reduce(0, +)
             if outer.change > 0, Double(innerGrowth) >= Double(outer.change) * 0.8 {
-                result.removeAll { $0.path == outer.path }
+                removed.insert(outer.path)
             } else {
-                result.removeAll { b in inner.contains { $0.path == b.path } }
+                removed.formUnion(inner.map(\.path))
             }
         }
-        return result
+        return buckets.filter { !removed.contains($0.path) }
     }
 }
 

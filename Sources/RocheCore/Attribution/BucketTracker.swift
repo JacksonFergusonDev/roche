@@ -18,7 +18,7 @@ public struct BucketTracker: Sendable {
     }
 
     public var minimumInterval: TimeInterval = 5 * 60
-    public var costFactor: Double = 300
+    public var costFactor: Double = 1500
     public var watchlistInterval: TimeInterval = 3600
     public var quietWatchlistInterval: TimeInterval = 24 * 3600
     public var alwaysHourly: [String] = []

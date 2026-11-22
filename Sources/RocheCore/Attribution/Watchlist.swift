@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Expands watchlist entries into concrete folders.
 public enum Watchlist {
@@ -50,18 +51,45 @@ public enum Watchlist {
         return nil
     }
 
-    static func run(_ executable: String, _ arguments: [String]) throws -> String {
+    /// Runs a helper and returns its output. A helper that doesn't exit within `timeout` is terminated, then killed,
+    /// and the call throws: `tmutil` waits on backupd and `brew` on the network, and neither may hold up Roche.
+    static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval = 30) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
         try process.run()
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return String(decoding: data, as: UTF8.self)
+
+        // Read on another thread: a full pipe would otherwise stop the helper, and a helper that never exits would
+        // keep this one waiting.
+        let output = Mutex(Data())
+        let read = DispatchSemaphore(value: 0)
+        let handle = pipe.fileHandleForReading
+        DispatchQueue.global(qos: .utility).async {
+            let data = handle.readDataToEndOfFile()
+            output.withLock { $0 = data }
+            read.signal()
+        }
+
+        if exited.wait(timeout: .now() + timeout) == .timedOut {
+            process.terminate()
+            if exited.wait(timeout: .now() + 2) == .timedOut { kill(process.processIdentifier, SIGKILL) }
+            throw HelperTimeout(executable: executable, timeout: timeout)
+        }
+        // A grandchild can keep the pipe open after the helper exits; don't wait on it for long.
+        _ = read.wait(timeout: .now() + 2)
+        return String(decoding: output.withLock { $0 }, as: UTF8.self)
     }
+}
+
+public struct HelperTimeout: Error, CustomStringConvertible {
+    public var executable: String
+    public var timeout: TimeInterval
+    public var description: String { "\(executable) didn't finish within \(Int(timeout)) seconds" }
 }
 
 /// Counts APFS local snapshots with `tmutil listlocalsnapshots /`.

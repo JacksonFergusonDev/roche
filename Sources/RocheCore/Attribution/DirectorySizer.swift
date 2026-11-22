@@ -41,6 +41,8 @@ public struct SizingWalk: Sendable {
     public private(set) var unreadable = 0
     public private(set) var elapsed: TimeInterval = 0
     public private(set) var missing = false
+    /// Directories never to enter, such as ones a watchdog found a walk stuck in. They're left out of the size.
+    public var skipping: Set<String> = []
     private var pending: [String]
     private var seenLinks = Set<UInt64>()
     private var device: Int32?
@@ -52,6 +54,10 @@ public struct SizingWalk: Sendable {
 
     public var isFinished: Bool { pending.isEmpty }
 
+    static func isProtectedLibrary(_ path: String) -> Bool {
+        path.hasSuffix(".photoslibrary") || path.hasSuffix("/Photo Booth Library")
+    }
+
     public var result: SizeResult {
         let status: BucketStatus =
             if missing { .missing } else if !isFinished { .partial } else if unreadable > 0 { .unreadable } else { .ok }
@@ -62,13 +68,26 @@ public struct SizingWalk: Sendable {
 
     /// Walks until finished or until `deadline` passes. Returns true when finished.
     @discardableResult
-    public mutating func run(until deadline: ContinuousClock.Instant?) -> Bool {
+    public mutating func run(until deadline: ContinuousClock.Instant?, progress: SizingProgress? = nil) -> Bool {
         let clock = ContinuousClock()
         let start = clock.now
         defer { elapsed += (clock.now - start).seconds }
+        // Never make a cloud provider download placeholder folders: reading one would fetch it over the network, and
+        // a stalled provider would block this thread for good. With materialization off, placeholders fail with
+        // EDEADLK and are skipped. The policy is per thread, and this method doesn't suspend, so it stays on one.
+        let previousPolicy = getiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD)
+        setiopolicy_np(
+            IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, IOPOL_MATERIALIZE_DATALESS_FILES_OFF)
+        defer {
+            if previousPolicy >= 0 {
+                setiopolicy_np(IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, previousPolicy)
+            }
+        }
         let buffer = UnsafeMutableRawBufferPointer.allocate(byteCount: 64 * 1024, alignment: 8)
         defer { buffer.deallocate() }
+        defer { progress?.leave() }
         while let directory = pending.popLast() {
+            progress?.enter(directory)
             visit(directory, buffer: buffer)
             if let deadline, clock.now >= deadline { break }
         }
@@ -76,7 +95,10 @@ public struct SizingWalk: Sendable {
     }
 
     private mutating func visit(_ directory: String, buffer: UnsafeMutableRawBufferPointer) {
-        let fd = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        // Photos and Photo Booth libraries are privacy-protected, and opening one without access waits on the privacy
+        // system instead of failing, which blocked all sizing on 2026-11-21 and 22. Skip them.
+        if Self.isProtectedLibrary(directory) || skipping.contains(directory) { return }
+        let fd = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else {
             let error = errno
             if directory == path && error == ENOENT {
