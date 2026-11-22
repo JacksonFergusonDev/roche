@@ -46,6 +46,7 @@ import Testing
         #expect(bucketing.bucket(for: "/Users/x/Library/CloudStorage/GoogleDrive-a/My Drive/f.txt") == nil)
         #expect(bucketing.bucket(for: "/Users/x/Library/Mobile Documents/com~apple~CloudDocs/f") == nil)
         #expect(bucketing.bucket(for: "/Volumes/External/f") == nil)
+        #expect(bucketing.bucket(for: "/Users/x/Library/Photos/Libraries/Syndication.photoslibrary/x") == nil)
         #expect(bucketing.bucket(for: "/System/Volumes/Preboot/x") == nil)
         #expect(bucketing.bucket(for: "/System/Volumes/Data/Users/x/Downloads/f") == "/Users/x/Downloads")
     }
@@ -197,6 +198,19 @@ import Testing
         #expect(calls >= 2)
         #expect(walk.result.bytes == BulkDirectorySizer().size(root, deadline: nil).bytes)
         #expect(walk.result.status == .unreadable)
+    }
+
+    @Test func photosLibrariesAreSkipped() throws {
+        let directory = try TemporaryDirectory()
+        let root = directory.url.appendingPathComponent("Pictures").path
+        try FileManager.default.createDirectory(
+            atPath: root + "/Photos Library.photoslibrary/originals", withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 50_000).write(
+            to: URL(fileURLWithPath: root + "/Photos Library.photoslibrary/originals/p"))
+        var walk = SizingWalk(path: root)
+        #expect(walk.run(until: nil))
+        #expect(walk.result.directories == 1)
+        #expect(walk.result.status == .ok)
     }
 
     @Test func partialWalkReportsPartial() throws {

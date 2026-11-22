@@ -87,6 +87,9 @@ public struct SizingWalk: Sendable {
     }
 
     private mutating func visit(_ directory: String, buffer: UnsafeMutableRawBufferPointer) {
+        // A Photos library is privacy-protected, and opening it without Photos access waits on the privacy system
+        // instead of failing, which blocked all sizing on 2026-11-21. Skip it.
+        if directory.hasSuffix(".photoslibrary") { return }
         let fd = open(directory, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard fd >= 0 else {
             let error = errno

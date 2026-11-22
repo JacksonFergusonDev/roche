@@ -18,7 +18,7 @@ public struct Bucketing: Sendable {
         self.ignoredPrefixes =
             ignoredPrefixes ?? [
                 home + "/Library/Application Support/Roche",
-                home + "/Library/CloudStorage", home + "/Library/Mobile Documents",
+                home + "/Library/CloudStorage", home + "/Library/Mobile Documents", home + "/Library/Photos",
                 "/Volumes", "/System", "/dev", "/home", "/net", "/Network",
                 "/.fseventsd", "/.Spotlight-V100", "/.DocumentRevisions-V100", "/.TemporaryItems",
                 "/private/var/db/fseventsd",
