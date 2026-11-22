@@ -48,9 +48,10 @@ actor Monitor {
 
     private let onSnapshot: @Sendable (MonitorSnapshot) async -> Void
     private let onAlert: @Sendable (Alert) async -> Void
+    private let heartbeat: Heartbeat
 
     init(
-        settings: RocheSettings, isQuittable: @escaping @Sendable (AppGroup) -> Bool,
+        settings: RocheSettings, heartbeat: Heartbeat, isQuittable: @escaping @Sendable (AppGroup) -> Bool,
         onSnapshot: @escaping @Sendable (MonitorSnapshot) async -> Void,
         onAlert: @escaping @Sendable (Alert) async -> Void
     ) {
@@ -59,6 +60,7 @@ actor Monitor {
         self.engine = engine
         self.onSnapshot = onSnapshot
         self.onAlert = onAlert
+        self.heartbeat = heartbeat
         do {
             store = try Store()
         } catch {
@@ -134,6 +136,7 @@ actor Monitor {
     // MARK: Ticks
 
     private func memoryTick() async {
+        defer { heartbeat.beat(.sampling) }
         do {
             let reading = try memorySampler.read()
             defer { previousReading = reading }
@@ -166,6 +169,7 @@ actor Monitor {
     }
 
     private func diskTick() async {
+        defer { heartbeat.beat(.sampling) }
         do {
             let sample = try diskSampler.read()
             lastDiskSample = sample.time

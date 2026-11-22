@@ -14,7 +14,7 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 ## Current
 
-- M6 in progress on `feat/tuning-and-polish`: README written, app samples stored once a minute, the menu's growth report cached and made near-linear, sizing cut to 0.25 s a minute, and cloud storage, other volumes and Photos libraries skipped after walks hung on them. Footprint passes: 0.28% CPU awake, 24 to 28 MB. Left: a real thrashing episode recorded by the user, retuning against it, then the PR.
+- M6 in progress on `feat/tuning-and-polish`: README written, app samples stored once a minute, the menu's growth report cached and made near-linear, sizing cut to 0.25 s a minute, and cloud storage, other volumes and Photos libraries skipped after walks hung on them. Footprint passes: 0.28% CPU awake, 24 to 28 MB. Stall recovery in three layers (known skips, a sizing watchdog with a week-long quarantine and helper timeouts, a heartbeat that relaunches Roche); see [self-recovery](engineering/decisions/self-recovery.md). Left: a real thrashing episode recorded by the user, retuning against it, then the PR.
 
 ## Unresolved
 

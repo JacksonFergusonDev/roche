@@ -7,6 +7,7 @@ import os
 actor Attributor {
     private let log = Logger(subsystem: Roche.logSubsystem, category: "attribution")
     private let monitor: Monitor
+    private let heartbeat: Heartbeat
     private let events = FSEventStreamSource()
     private var bucketing = Bucketing()
     private var tracker = BucketTracker()
@@ -22,9 +23,18 @@ actor Attributor {
     private var watchlist: [String] = []
     /// Seconds of sizing work allowed per one-minute pass.
     private let budget: Duration = .milliseconds(250)
+    /// How long a walk may sit in one directory before the watchdog abandons it. Real directories, even with hundreds
+    /// of thousands of entries, take well under a second.
+    private let stuckLimit: TimeInterval = 30
+    /// Sizing stops after this many abandoned threads, since each one stays blocked until Roche quits.
+    private let maximumAbandoned = 3
+    private var abandoned = 0
+    private var quarantine = SizingQuarantine()
+    private var passRunning = false
 
-    init(monitor: Monitor) {
+    init(monitor: Monitor, heartbeat: Heartbeat) {
         self.monitor = monitor
+        self.heartbeat = heartbeat
     }
 
     func start(settings: RocheSettings) async {
@@ -33,6 +43,11 @@ actor Attributor {
         // Drop buckets recorded before their folders were ignored (cloud storage, other volumes).
         let watched = Set(watchlist)
         func kept(_ path: String) -> Bool { watched.contains(path) || !bucketing.isIgnored(path) }
+        if let saved = await monitor.state("sizing.quarantine"),
+            let decoded = try? JSONDecoder().decode(SizingQuarantine.self, from: Data(saved.utf8))
+        {
+            quarantine = decoded
+        }
         tracker.restore(
             await monitor.latestBucketSizes().filter { kept($0.path) },
             events: await monitor.bucketEvents(since: Date().timeIntervalSince1970 - 25 * 3600).filter { kept($0.path) }
@@ -84,6 +99,10 @@ actor Attributor {
     }
 
     private func pass() async {
+        // A pass waits on the sizing thread; don't start another meanwhile.
+        guard !passRunning else { return }
+        passRunning = true
+        defer { passRunning = false }
         let now = Date().timeIntervalSince1970
         let hour = (now / 3600).rounded(.down) * 3600
         let events = tracker.takePendingEvents().map { BucketEventCount(hour: hour, path: $0.key, events: $0.value) }
@@ -92,7 +111,7 @@ actor Attributor {
         if PowerState.isLowBattery() {
             log.info("low battery: skipping sizing")
         } else {
-            sizes = sizeDue(now: now)
+            sizes = await sizeDue(now: now)
         }
 
         var snapshots: SnapshotCount?
@@ -104,52 +123,60 @@ actor Attributor {
             await monitor.record(bucketSizes: sizes, events: events, snapshots: snapshots)
         }
         await saveEventID()
+        heartbeat.beat(.attribution)
     }
 
     /// Sizes due buckets within the pass budget. Folders known to size in under a second go first and skip the walk
     /// slots; the rest share the remaining budget round-robin across up to `maximumWalks` walks, so a first-time walk of
     /// a huge folder progresses over many passes without holding up small ones.
-    private func sizeDue(now: TimeInterval) -> [BucketSize] {
-        let clock = ContinuousClock()
-        let deadline = clock.now + budget
-        var results: [BucketSize] = []
+    private func sizeDue(now: TimeInterval) async -> [BucketSize] {
+        if quarantine.expire(now: now) { await saveQuarantine() }
+        guard abandoned < maximumAbandoned else { return [] }
         let walking = Set(walks.map(\.path))
-        let due = tracker.due(now: now).filter { !walking.contains($0) }
+        let due = tracker.due(now: now).filter { !walking.contains($0) && !quarantine.covers($0) }
         let entries = tracker.entries
         let quick = due.filter { entries[$0].map { $0.lastSized != nil && $0.lastElapsed < 1 } ?? false }
-
-        for path in quick {
-            guard clock.now < deadline else { break }
-            var walk = SizingWalk(path: path)
-            // One that runs out of budget is sized again next pass.
-            if walk.run(until: deadline) { results.append(finish(walk, now: now)) }
-        }
-
-        // Round-robin over the walk slots, refilling a slot as soon as its walk finishes, until the budget is spent.
         let quickSet = Set(quick)
-        var queue = due.filter { !quickSet.contains($0) }
-        var active = walks
-        while clock.now < deadline {
-            while active.count < maximumWalks, !queue.isEmpty { active.append(SizingWalk(path: queue.removeFirst())) }
-            guard !active.isEmpty else { break }
-            var unfinished: [SizingWalk] = []
-            for (index, var walk) in active.enumerated() {
-                let left = deadline - clock.now
-                if left > .zero, walk.run(until: clock.now + left / (active.count - index)) {
-                    results.append(finish(walk, now: now))
-                } else {
-                    unfinished.append(walk)
-                }
+        let queue = due.filter { !quickSet.contains($0) }
+
+        let progress = SizingProgress()
+        let (active, budget, maximumWalks, skipping, limit) = (
+            walks, budget, maximumWalks, quarantine.paths, stuckLimit
+        )
+        let outcome = await Watchdog.run(
+            name: "Roche sizing", isStuck: { progress.stuck(longerThan: limit) != nil },
+            work: {
+                SizingPass.run(
+                    quick: quick, queue: queue, active: active, budget: budget, maximumWalks: maximumWalks,
+                    skipping: skipping, progress: progress)
+            })
+        guard let outcome else {
+            // The walks in progress went with the abandoned thread; their buckets are still due and start over.
+            walks = []
+            abandoned += 1
+            if let path = progress.stuck(longerThan: limit) {
+                quarantine.add(path, at: now)
+                await saveQuarantine()
+                log.fault(
+                    "sizing stuck for \(Int(limit))s in \(path, privacy: .public); skipping it for a week (\(self.abandoned) abandoned)"
+                )
             }
-            // Every walk used its whole slice, so the budget is gone.
-            if unfinished.count == active.count { active = unfinished; break }
-            active = unfinished
+            if abandoned >= maximumAbandoned {
+                log.fault("sizing stopped after \(self.abandoned) stuck walks; it resumes when Roche restarts")
+            }
+            return []
         }
-        walks = active
+        walks = outcome.unfinished
+        let results = outcome.finished.map { finish($0, now: now) }
         log.debug(
-            "pass: \(due.count) due (first \(due.first ?? "-", privacy: .public)), \(quick.count) quick, \(results.count) sized, \(active.count) walks open"
+            "pass: \(due.count) due (first \(due.first ?? "-", privacy: .public)), \(quick.count) quick, \(results.count) sized, \(self.walks.count) walks open"
         )
         return results
+    }
+
+    private func saveQuarantine() async {
+        guard let data = try? JSONEncoder().encode(quarantine) else { return }
+        await monitor.setState("sizing.quarantine", String(decoding: data, as: UTF8.self))
     }
 
     private func finish(_ walk: SizingWalk, now: TimeInterval) -> BucketSize {

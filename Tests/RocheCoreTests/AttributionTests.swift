@@ -205,6 +205,10 @@ import Testing
         let root = directory.url.appendingPathComponent("Pictures").path
         try FileManager.default.createDirectory(
             atPath: root + "/Photos Library.photoslibrary/originals", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            atPath: root + "/Photo Booth Library/Pictures", withIntermediateDirectories: true)
+        try Data(repeating: 1, count: 50_000).write(
+            to: URL(fileURLWithPath: root + "/Photo Booth Library/Pictures/p"))
         try Data(repeating: 1, count: 50_000).write(
             to: URL(fileURLWithPath: root + "/Photos Library.photoslibrary/originals/p"))
         var walk = SizingWalk(path: root)

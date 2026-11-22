@@ -55,15 +55,17 @@ final class AppModel {
     func start() async {
         // Ask for notification permission alongside monitoring; the prompt waits for the user.
         Task { notificationsAllowed = await notifier.requestAuthorization() }
+        let heartbeat = Heartbeat()
+        StallWatcher.shared.watch(heartbeat)
         let monitor = Monitor(
-            settings: settings,
+            settings: settings, heartbeat: heartbeat,
             isQuittable: SystemActions.isQuittable,
             onSnapshot: { [weak self] snapshot in await self?.apply(snapshot) },
             onAlert: { [weak self] alert in await self?.notifier.post(alert) }
         )
         self.monitor = monitor
         await monitor.start()
-        let attributor = Attributor(monitor: monitor)
+        let attributor = Attributor(monitor: monitor, heartbeat: heartbeat)
         self.attributor = attributor
         await attributor.start(settings: settings)
     }
