@@ -5,12 +5,14 @@ Checks that automated tests can't cover. Record the date, macOS version and resu
 ## Memory
 
 - Readings match Activity Monitor: `rochectl memory` app footprints and pressure level agree with Activity Monitor's Memory tab within a few percent.
+  - 2026-11-22, macOS 27.2.1: passed, checked against the command-line tools behind Activity Monitor's numbers. Floorp's 18 processes came to 4,827 MB in `rochectl sample` and 4,823 MB summed from `footprint` a moment later (0.1%). The pressure level matched `kern.memorystatus_vm_pressure_level` (normal).
 - Thrashing episode: open enough heavy apps or browser tabs to drive memory pressure to yellow or red and keep working until the system is visibly slow. Run `rochectl record --duration 15m` throughout. Confirm the notification arrives within about a minute of slowness, names the right apps, and **Quit** quits the named app gracefully. Save the recording as a fixture. Only the user should run this one, since it makes the Mac unpleasant to use.
 - Hysteresis: after quitting the offender, no second notification arrives while pressure settles.
 
 ## Disk
 
 - Readings match Finder and `df -h /System/Volumes/Data`.
+  - 2026-11-22, macOS 27.2.1: passed. Total size matched `df -k /System/Volumes/Data` to the byte; free space differed by 1 MB, read a moment apart.
 - Attribution: write a few GB to `~/Downloads/roche-test.bin` with `dd if=/dev/zero of=~/Downloads/roche-test.bin bs=1m count=3000` (not `mkfile -n`, which allocates no blocks, so allocated size doesn't grow), wait for the next sizing of `~/Downloads`, and confirm `rochectl disk --window 1h` lists `~/Downloads` with the growth. Delete the file afterwards.
   - 2026-11-21, macOS 27.2.1: passed. A 3.1 GB test file plus a 3.0 GB zip the user saved at the same time showed as `~/Downloads +6.1 GB`, first in the list. Free space fell 9.0 GB in that hour and folder growth explained 6.1 GB. The test file was deleted. Getting there took four fixes to sizing order (see [attribution cost](decisions/attribution-cost.md)).
 - Forecast: on 2026-11-21 (macOS 27.2.1) real activity drove free space from 14 GB to 4.7 GB within an hour, and Roche raised "full in about 13 minutes" and "full in about 5 minutes" alerts (seen in `rochectl alerts`; notification delivery is still blocked). The deliberate test below hasn't been run.

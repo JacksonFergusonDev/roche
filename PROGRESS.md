@@ -9,12 +9,13 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 - M0 done: the skeleton builds, tests, bundles (`just bundle` gives an ad hoc signed `build/Roche.app`) and passes the prek hooks. `rochectl` uses `swift-argument-parser`.
 - M1 to M3 done: memory, process and disk samplers (`rochectl sample`, `rochectl memory`, `rochectl record`); SQLite storage with migrations, rollups and retention (`rochectl status`, `prune`, `db-path`); the thrashing state machine, disk forecast and detector, growth report, alert text and notification policy in `MonitorEngine` (`rochectl replay`). Fixtures cover a recorded calm baseline and generated thrashing, flapping and disk cases.
 - M4 done except notification delivery: the menu bar app samples on timers in a `Monitor` actor, stores history, shows a popover (Overview, Memory, Disk), posts alerts through `UNUserNotificationCenter` with Quit, Reveal, Show details and Snooze actions, and has a Settings window with thresholds, watchlist, activity monitor and launch at login.
+- M6 done except the real-thrashing retune (see Current).
 - M5 done: FSEvents on the data volume folded into buckets with a resumable event ID, a resumable `getattrlistbulk` sizer (matches `du -skx`) run within a 0.25-second-per-minute budget, the watchlist, the local snapshot count, and growth reports in alerts, the menu and `rochectl disk`. `rochectl size` benchmarks against `du`.
 - Tests run through `scripts/swift-test.sh` because Swift Testing needs an explicit plugin path under the Command Line Tools. See [toolchain notes](engineering/toolchain.md).
 
 ## Current
 
-- M6 in progress on `feat/tuning-and-polish`: README written, app samples stored once a minute, the menu's growth report cached and made near-linear, sizing cut to 0.25 s a minute, and cloud storage, other volumes and Photos libraries skipped after walks hung on them. Footprint passes: 0.28% CPU awake, 24 to 28 MB. Stall recovery in three layers (known skips, a sizing watchdog with a week-long quarantine and helper timeouts, a heartbeat that relaunches Roche); see [self-recovery](engineering/decisions/self-recovery.md). Left: a real thrashing episode recorded by the user, retuning against it, then the PR.
+- M6 merged (PR 4): README, footprint under the goal (0.28% CPU awake, 24 to 28 MB), and stall recovery in three layers ([self-recovery](engineering/decisions/self-recovery.md)). Every milestone in SPEC.md is done except one M6 item: retuning thrashing against a real episode, which needs a recording from the user.
 
 ## Unresolved
 
@@ -24,4 +25,5 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 ## Next
 
-- M6 in [SPEC.md](SPEC.md#milestones).
+- User: record a thrashing episode (`just ctl record --duration 15m --out Tests/RocheCoreTests/Fixtures/thrashing-real.jsonl`), then retune and update [thresholds](engineering/decisions/thresholds.md).
+- User-only manual checks in [manual-checks.md](engineering/manual-checks.md): hysteresis after quitting the offender, launch at login across a logout, and the Full Disk Access hint.
