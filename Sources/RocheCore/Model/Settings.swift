@@ -34,7 +34,7 @@ public struct RocheSettings: Codable, Sendable, Equatable {
 
     /// Decodes settings, filling any field missing from older saved settings with its default.
     public static func decode(_ data: Data) -> RocheSettings {
-        (try? JSONDecoder().decode(RocheSettings.self, from: data)) ?? RocheSettings()
+        ((try? JSONDecoder().decode(RocheSettings.self, from: data)) ?? RocheSettings()).sanitized()
     }
 
     public init(from decoder: any Decoder) throws {

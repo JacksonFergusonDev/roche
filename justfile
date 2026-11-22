@@ -24,11 +24,15 @@ sync:
 build:
     swift build
 
-# Build the release app and wrap it in build/Roche.app (signed ad hoc)
+# Build the release app and wrap it in build/Roche.app (signed with the local identity, or ad hoc)
 bundle:
     printf "\n{{ blue }}=== Bundling Roche.app ==={{ nc }}\n"
     swift build -c release --product Roche
     {{ script_python }} bundle.py --executable "$(swift build -c release --show-bin-path)/Roche" --out "{{ app }}"
+
+# Create the local signing identity once, so macOS keeps Roche's permissions across builds
+signing:
+    scripts/setup_signing.sh
 
 # Bundle and open the development copy from build/
 run: bundle

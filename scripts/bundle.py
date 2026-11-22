@@ -1,7 +1,12 @@
-"""Assemble Roche.app from a built executable and sign it ad hoc.
+"""Assemble Roche.app from a built executable and sign it.
 
 Notifications and login items need a real app bundle, so `just bundle` builds
 the release executable and runs this script to wrap it.
+
+macOS remembers permissions such as Full Disk Access by the app's signature.
+With the "Roche Local Signing" identity (`just signing`) the signature stays the
+same across builds, so permissions survive a rebuild. Without it the bundle is
+signed ad hoc, and every build looks like a new app to macOS.
 """
 
 from __future__ import annotations
@@ -40,10 +45,30 @@ def assemble(executable: Path, template: Path, version: str, out: Path) -> Path:
     return out
 
 
+LOCAL_IDENTITY = "Roche Local Signing"
+
+
+def has_identity(find_identity_output: str, name: str = LOCAL_IDENTITY) -> bool:
+    """Whether `security find-identity -p codesigning` output lists `name`."""
+    return f'"{name}"' in find_identity_output
+
+
 def sign(bundle: Path) -> None:
-    """Sign the bundle ad hoc so macOS accepts it for notifications and login items."""
+    """Sign with the local identity when it exists, otherwise ad hoc."""
+    listing = subprocess.run(
+        ["security", "find-identity", "-p", "codesigning"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    identity = LOCAL_IDENTITY if has_identity(listing) else "-"
+    if identity == "-":
+        print(
+            "Signing ad hoc: macOS will forget Roche's permissions on every build. "
+            "Run `just signing` once to keep them."
+        )
     subprocess.run(
-        ["codesign", "--force", "--sign", "-", "--timestamp=none", str(bundle)],
+        ["codesign", "--force", "--sign", identity, "--timestamp=none", str(bundle)],
         check=True,
     )
 

@@ -11,6 +11,8 @@ final class Notifier {
     private let log = Logger(subsystem: Roche.logSubsystem, category: "notifications")
     private var categories: [String: UNNotificationCategory] = [:]
     var writer = MessageWriter()
+    /// The hard ceiling under the detectors' own rules. Test notifications you ask for don't count.
+    private var budget = NotificationBudget()
 
     nonisolated static let actionsKey = "actions"
 
@@ -32,6 +34,10 @@ final class Notifier {
     }
 
     func post(_ alert: Alert, test: Bool = false) async {
+        guard test || budget.allow(at: Date().timeIntervalSince1970) else {
+            log.fault("notification ceiling reached; not posting a \(alert.kind.rawValue, privacy: .public) alert")
+            return
+        }
         let message = writer.message(for: alert)
         let categoryID = "roche.\(alert.kind.rawValue)"
         let actions = zip(message.actions, message.actionTitles).enumerated().map { index, pair in

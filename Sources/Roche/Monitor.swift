@@ -45,6 +45,10 @@ actor Monitor {
     private var recentAlerts: [StoredAlert] = []
     /// The menu's 3-hour growth report, rebuilt when new folder sizes arrive or a minute has passed.
     private var cachedGrowth: (time: TimeInterval, report: GrowthReport)?
+    /// Whether history writes are paused because the disk is nearly full; see `flush`.
+    private var historyPaused = false
+    /// Below this much free space Roche stops adding to its history, so it never takes the last of your disk.
+    private let historyFloor: UInt64 = 1_000_000_000
 
     private let onSnapshot: @Sendable (MonitorSnapshot) async -> Void
     private let onAlert: @Sendable (Alert) async -> Void
@@ -223,8 +227,15 @@ actor Monitor {
         lastFlush = now
         let batch = pending
         pending = SampleBatch()
+        let free = engine.latestDisk?.availableBytes ?? .max
+        if (free < historyFloor) != historyPaused {
+            historyPaused = free < historyFloor
+            log.notice(
+                "history writes \(self.historyPaused ? "paused: under 1 GB free" : "resumed", privacy: .public)")
+        }
         do {
-            try await store.write(batch)
+            // Alerts and detector state are still saved; only the sample history waits for space.
+            if !historyPaused { try await store.write(batch) }
             let notice = engine.diskMemory.flatMap { try? JSONEncoder().encode($0) }
             let states = [
                 "thrashing.state": engine.thrashing.state.rawValue,

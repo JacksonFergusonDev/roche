@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private let popover = NSPopover()
     private var iconTimer: Timer?
     private var debugObserver: NSObjectProtocol?
+    private var setupWindow: NSWindow?
+    private var setupTimer: Timer?
     private let log = Logger(subsystem: Roche.logSubsystem, category: "app")
 
     /// Distributed notification `rochectl replay --post` sends. Only honoured when the `DebugAlerts` default is on.
@@ -29,10 +31,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         popover.animates = false
         popover.contentViewController = NSHostingController(rootView: MenuView(model: model))
         model.showPopover = { [weak self] section in self?.show(section) }
+        model.showSetup = { [weak self] in self?.showSetup() }
 
         observeIcon()
         installDebugChannel()
         Task { await model.start() }
+        let rendering = CommandLine.arguments.contains("--render-menu")
+        if !rendering, !UserDefaults.standard.bool(forKey: AppModel.setupShownKey) {
+            UserDefaults.standard.set(true, forKey: AppModel.setupShownKey)
+            showSetup()
+        }
         if let index = CommandLine.arguments.firstIndex(of: "--render-menu"),
             CommandLine.arguments.indices.contains(index + 1)
         {
@@ -57,6 +65,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 try? bitmap.representation(using: .png, properties: [:])?
                     .write(to: URL(fileURLWithPath: "\(prefix)-\(section.rawValue).png"))
             }
+            let setup = NSHostingView(
+                rootView: SetupView(model: model, done: {}).background(Color(nsColor: .windowBackgroundColor)))
+            setup.frame.size = setup.fittingSize
+            setup.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(300))
+            if let bitmap = setup.bitmapImageRepForCachingDisplay(in: setup.bounds) {
+                setup.cacheDisplay(in: setup.bounds, to: bitmap)
+                try? bitmap.representation(using: .png, properties: [:])?
+                    .write(to: URL(fileURLWithPath: "\(prefix)-setup.png"))
+            }
             NSApp.terminate(nil)
         }
     }
@@ -79,6 +97,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         } else {
             show(nil)
         }
+    }
+
+    /// Opens the permissions window. While it's open, permissions are rechecked every 2 seconds, so a row turns green
+    /// as soon as you grant something in System Settings.
+    func showSetup() {
+        popover.performClose(nil)
+        if setupWindow == nil {
+            let window = NSWindow(
+                contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.title = "Roche Setup"
+            window.isReleasedWhenClosed = false
+            window.contentViewController = NSHostingController(
+                rootView: SetupView(model: model, done: { [weak window] in window?.close() }))
+            window.center()
+            NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification, object: window, queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.setupTimer?.invalidate()
+                    self?.setupTimer = nil
+                }
+            }
+            setupWindow = window
+        }
+        Task { await model.refreshPermissions() }
+        setupTimer?.invalidate()
+        setupTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let model = self?.model else { return }
+                Task { await model.refreshPermissions() }
+            }
+        }
+        NSApp.activate()
+        setupWindow?.makeKeyAndOrderFront(nil)
     }
 
     func show(_ section: AppModel.Section?) {

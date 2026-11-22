@@ -16,5 +16,9 @@ What changed in each release of Roche, for people using it. Add entries under Un
 - `rochectl alerts` lists the alerts Roche raised.
 - Roche works out which folders are growing by watching file changes and measuring changed folders, plus a list of usual suspects (caches, Xcode, simulators, Docker, Downloads, Trash) every hour. Disk alerts and the menu name the folders that grew most.
 - The disk view shows a free space graph for the last 6 hours, how many local Time Machine snapshots exist, and the usual cleanup command for well-known caches, ready to copy.
-- If some folders can't be read without Full Disk Access, the disk view says so once, with a button to the right Settings pane.
+- On first launch, a setup window asks for notifications, Full Disk Access and open at login in one place, and shows each one turning green as you allow it. You can reopen it from Settings › General.
+- Roche no longer interrupts you with "would like to access" prompts. Without Full Disk Access it skips Downloads, Documents and other apps' data, and the disk view tells you what it's skipping.
+- You get at most 6 notifications an hour, whatever happens.
+- Roche keeps itself light: it pauses folder measuring when it's using too much CPU, on low battery, in Low Power Mode or when your Mac is hot, and stops adding to its history when less than 1 GB is free.
+- `rochectl size` gives up and names the folder if it gets stuck in one for 30 seconds.
 - `rochectl disk --window 3h` summarizes free space, the forecast and folder growth. `rochectl size <path>` measures a folder and can compare with `du`.

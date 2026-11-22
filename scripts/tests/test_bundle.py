@@ -26,3 +26,15 @@ def test_assemble_lays_out_bundle(tmp_path: Path) -> None:
     assert not (out / "stale").exists()
     with (out / "Contents" / "Info.plist").open("rb") as f:
         assert plistlib.load(f)["CFBundleVersion"] == "0.1.0"
+
+
+def test_finds_the_local_signing_identity() -> None:
+    from bundle import has_identity
+
+    listing = (
+        '  1) 612459BD1631EA7DF75D3755BA2A75E6FB1CE9C0 "Roche Local Signing"'
+        " (CSSMERR_TP_NOT_TRUSTED)\n     1 identities found\n"
+    )
+    assert has_identity(listing)
+    assert not has_identity("     0 identities found\n")
+    assert not has_identity('  1) ABC "Roche Local Signing Old"\n')

@@ -21,6 +21,9 @@ actor Attributor {
     private var savedEventID: UInt64?
     private var brewCache: String?
     private var watchlist: [String] = []
+    private var settings = RocheSettings()
+    /// Whether Roche has Full Disk Access, checked every pass so granting it takes effect within a minute.
+    private var access = FolderAccess.current()
     /// Seconds of sizing work allowed per one-minute pass.
     private let budget: Duration = .milliseconds(250)
     /// How long a walk may sit in one directory before the watchdog abandons it. Real directories, even with hundreds
@@ -80,7 +83,12 @@ actor Attributor {
     }
 
     func apply(_ settings: RocheSettings) {
-        watchlist = Watchlist.expand(settings.watchlist, brewCache: brewCache)
+        self.settings = settings
+        // Expanding a `*` lists a folder, so don't expand inside folders that would prompt.
+        let access = access
+        watchlist = Watchlist.expand(settings.watchlist, brewCache: brewCache) { path in
+            access.wouldPrompt(path) ? [] : Watchlist.subdirectories(path)
+        }
         tracker.setWatchlist(watchlist)
         tracker.alwaysHourly = watchlist.filter { $0.hasSuffix("/Library/Containers/com.docker.docker") }
     }
@@ -104,12 +112,18 @@ actor Attributor {
         passRunning = true
         defer { passRunning = false }
         let now = Date().timeIntervalSince1970
+        let latest = FolderAccess.current()
+        if latest != access {
+            access = latest
+            log.info("Full Disk Access \(latest.fullDiskAccess ? "granted" : "not granted")")
+            apply(settings)
+        }
         let hour = (now / 3600).rounded(.down) * 3600
         let events = tracker.takePendingEvents().map { BucketEventCount(hour: hour, path: $0.key, events: $0.value) }
 
         var sizes: [BucketSize] = []
-        if PowerState.isLowBattery() {
-            log.info("low battery: skipping sizing")
+        if let reason = sizingPauseReason() {
+            log.info("skipping sizing: \(reason, privacy: .public)")
         } else {
             sizes = await sizeDue(now: now)
         }
@@ -126,6 +140,18 @@ actor Attributor {
         heartbeat.beat(.attribution)
     }
 
+    /// Why folder sizing should wait this pass, if it should: it's optional work, so it gives way to the battery, the
+    /// Mac's temperature and Roche's own CPU budget.
+    private func sizingPauseReason() -> String? {
+        if heartbeat.optionalWorkPaused() { return "Roche's own CPU use was high" }
+        if PowerState.isLowBattery() { return "low battery" }
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return "Low Power Mode" }
+        if ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue {
+            return "the Mac is hot"
+        }
+        return nil
+    }
+
     /// Sizes due buckets within the pass budget. Folders known to size in under a second go first and skip the walk
     /// slots; the rest share the remaining budget round-robin across up to `maximumWalks` walks, so a first-time walk of
     /// a huge folder progresses over many passes without holding up small ones.
@@ -133,7 +159,9 @@ actor Attributor {
         if quarantine.expire(now: now) { await saveQuarantine() }
         guard abandoned < maximumAbandoned else { return [] }
         let walking = Set(walks.map(\.path))
-        let due = tracker.due(now: now).filter { !walking.contains($0) && !quarantine.covers($0) }
+        let due = tracker.due(now: now).filter {
+            !walking.contains($0) && !quarantine.covers($0) && !access.wouldPrompt($0)
+        }
         let entries = tracker.entries
         let quick = due.filter { entries[$0].map { $0.lastSized != nil && $0.lastElapsed < 1 } ?? false }
         let quickSet = Set(quick)
@@ -141,7 +169,7 @@ actor Attributor {
 
         let progress = SizingProgress()
         let (active, budget, maximumWalks, skipping, limit) = (
-            walks, budget, maximumWalks, quarantine.paths, stuckLimit
+            walks, budget, maximumWalks, quarantine.paths.union(access.skipped), stuckLimit
         )
         let outcome = await Watchdog.run(
             name: "Roche sizing", isStuck: { progress.stuck(longerThan: limit) != nil },

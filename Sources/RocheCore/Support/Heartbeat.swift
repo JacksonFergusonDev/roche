@@ -25,9 +25,19 @@ public final class Heartbeat: Sendable {
     }
 
     private let beats: Mutex<[Component: UInt64]>
+    /// Uptime until which optional work (folder sizing) is paused because Roche has been using too much CPU.
+    private let pausedUntil = Mutex<UInt64>(0)
 
     public init(now: UInt64 = DispatchTime.now().uptimeNanoseconds) {
         beats = Mutex(Dictionary(uniqueKeysWithValues: Component.allCases.map { ($0, now) }))
+    }
+
+    public func pauseOptionalWork(for seconds: TimeInterval, now: UInt64 = DispatchTime.now().uptimeNanoseconds) {
+        pausedUntil.withLock { $0 = now + UInt64(seconds * 1e9) }
+    }
+
+    public func optionalWorkPaused(now: UInt64 = DispatchTime.now().uptimeNanoseconds) -> Bool {
+        pausedUntil.withLock { now < $0 }
     }
 
     public func beat(_ component: Component, now: UInt64 = DispatchTime.now().uptimeNanoseconds) {
