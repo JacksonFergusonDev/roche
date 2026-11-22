@@ -36,6 +36,33 @@ import Testing
         #expect(GrowthReport.removingNested([outer, smallInner]).map(\.path) == ["/a"])
     }
 
+    @Test func nestedRemovalMatchesTheDirectRuleOnTrickyPaths() {
+        // The direct quadratic rule the sorted version must agree with.
+        func reference(_ buckets: [BucketGrowth]) -> [BucketGrowth] {
+            var result = buckets
+            for outer in buckets {
+                let inner = buckets.filter { $0.path != outer.path && $0.path.hasPrefix(outer.path + "/") }
+                guard !inner.isEmpty else { continue }
+                let innerGrowth = inner.map(\.change).filter { $0 > 0 }.reduce(0, +)
+                if outer.change > 0, Double(innerGrowth) >= Double(outer.change) * 0.8 {
+                    result.removeAll { $0.path == outer.path }
+                } else {
+                    result.removeAll { b in inner.contains { $0.path == b.path } }
+                }
+            }
+            return result
+        }
+        // Siblings that sort between a folder and its children ("/a b", "/a-x", "/a.x") and a deep chain.
+        let paths = ["/a", "/a b", "/a-x", "/a.x", "/a/b", "/a/b/c", "/a/bc", "/a/b/c/d", "/z", "/z/é", "/zz"]
+        var generator = SystemRandomNumberGenerator()
+        for _ in 0..<200 {
+            let buckets = paths.shuffled(using: &generator).map {
+                BucketGrowth(path: $0, startBytes: 100, endBytes: UInt64.random(in: 0...300, using: &generator))
+            }
+            #expect(GrowthReport.removingNested(buckets) == reference(buckets))
+        }
+    }
+
     @Test func bestWindowPrefersTheShortestThatExplainsTheDrop() {
         // 20 GB written in the last hour; nothing before.
         let sizes = [

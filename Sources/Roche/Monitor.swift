@@ -43,6 +43,8 @@ actor Monitor {
     private var pressureSource: DispatchSourceMemoryPressure?
     private var storageError: String?
     private var recentAlerts: [StoredAlert] = []
+    /// The menu's 3-hour growth report, rebuilt when new folder sizes arrive or a minute has passed.
+    private var cachedGrowth: (time: TimeInterval, report: GrowthReport)?
 
     private let onSnapshot: @Sendable (MonitorSnapshot) async -> Void
     private let onAlert: @Sendable (Alert) async -> Void
@@ -180,6 +182,7 @@ actor Monitor {
     /// Bucket sizes and snapshot counts arrive from the attribution side.
     func record(bucketSizes: [BucketSize], events: [BucketEventCount], snapshots: SnapshotCount?) async {
         engine.ingest(bucketSizes)
+        if !bucketSizes.isEmpty { cachedGrowth = nil }
         if let snapshots { engine.ingest(snapshots) }
         pending.bucketSizes += bucketSizes
         pending.bucketEvents += events
@@ -253,6 +256,13 @@ actor Monitor {
 
     func snapshot() -> MonitorSnapshot {
         let now = Date().timeIntervalSince1970
+        let report: GrowthReport
+        if let cachedGrowth, now - cachedGrowth.time < 60 {
+            report = cachedGrowth.report
+        } else {
+            report = engine.growthReport(window: 3 * 3600, now: now)
+            cachedGrowth = (now, report)
+        }
         let growth = engine.appGrowth()
         return MonitorSnapshot(
             memory: engine.latestMemory,
@@ -263,7 +273,7 @@ actor Monitor {
             forecast: engine.latestForecast,
             diskState: engine.disk.state,
             diskReason: engine.disk.reason,
-            growth: engine.growthReport(window: 3 * 3600, now: now),
+            growth: report,
             snapshotCount: engine.snapshotCount,
             recentAlerts: recentAlerts,
             snoozedUntil: engine.snoozedUntil.values.max().flatMap { $0 > now ? $0 : nil },

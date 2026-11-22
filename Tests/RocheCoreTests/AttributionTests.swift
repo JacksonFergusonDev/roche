@@ -52,11 +52,12 @@ import Testing
         tracker.record(events: ["/a": 3, "/b": 9])
         #expect(tracker.due(now: 0) == ["/b", "/a"])
         tracker.sized("/a", at: 0, elapsed: 0.01)
-        tracker.sized("/b", at: 0, elapsed: 2)  // 2 s to size: 600 s minimum
+        tracker.sized("/b", at: 0, elapsed: 2)  // 2 s to size: 3000 s minimum
         tracker.record(events: ["/a": 1, "/b": 1])
         #expect(tracker.due(now: 200).isEmpty)
         #expect(tracker.due(now: 300) == ["/a"])
-        #expect(tracker.due(now: 600) == ["/a", "/b"])
+        #expect(tracker.due(now: 600) == ["/a"])
+        #expect(tracker.due(now: 3000) == ["/a", "/b"])
     }
 
     @Test func quietBucketsAreNotSized() {
@@ -77,10 +78,11 @@ import Testing
         // Events in a child bucket don't make the watchlist parent due.
         tracker.record(events: ["/w/sub": 2])
         #expect(!tracker.due(now: 3600).contains("/w"))
-        // Its own events make it due after the event interval (1 s to size: 5 minutes).
+        // Its own events make it due after the event interval (1 s to size: 25 minutes).
         tracker.record(events: ["/w": 2])
-        #expect(tracker.due(now: 300).contains("/w"))
-        tracker.sized("/w", at: 3600, elapsed: 30)  // slow: 9000 s stretch, capped at an hour
+        #expect(!tracker.due(now: 1200).contains("/w"))
+        #expect(tracker.due(now: 1500).contains("/w"))
+        tracker.sized("/w", at: 3600, elapsed: 30)  // slow: 45000 s stretch, capped at an hour
         tracker.record(events: ["/w": 1])
         #expect(!tracker.due(now: 3600 + 1800).contains("/w"))
         #expect(tracker.due(now: 7200).contains("/w"))
@@ -214,7 +216,7 @@ import Testing
     tracker.sized("/downloads", at: 0, elapsed: 0.3)
     tracker.record(events: ["/downloads": 1, "/busy": 5])
     // Downloads was sized before, so its change turns into growth: it goes first.
-    #expect(tracker.due(now: 400) == ["/downloads", "/busy", "/w1", "/w2"])
+    #expect(tracker.due(now: 450) == ["/downloads", "/busy", "/w1", "/w2"])
 }
 
 @Test func restoreMarksBucketsWithLaterEventsAsChanged() {
@@ -231,5 +233,5 @@ import Testing
         ])
     #expect(tracker.entries["/d"]?.eventsSinceSized == 4)
     #expect(tracker.entries["/q"]?.eventsSinceSized == 0)
-    #expect(tracker.due(now: 4000 + 300).contains("/d"))
+    #expect(tracker.due(now: 4000 + 1500).contains("/d"))
 }

@@ -21,7 +21,7 @@ actor Attributor {
     private var brewCache: String?
     private var watchlist: [String] = []
     /// Seconds of sizing work allowed per one-minute pass.
-    private let budget: Duration = .seconds(1)
+    private let budget: Duration = .milliseconds(250)
 
     init(monitor: Monitor) {
         self.monitor = monitor
