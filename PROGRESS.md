@@ -22,10 +22,9 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 - Thrashing defaults come from a calm baseline only; a real thrashing episode is still needed. See [thresholds](engineering/decisions/thresholds.md).
 - Without Full Disk Access, guarded folders are skipped and the Trash and some container caches are reported as unreadable. This Mac now has Full Disk Access.
-- After a restart, sizing catches up slowly because elapsed times per folder aren't saved, so every folder is treated as slow. Persisting them would fix it.
 - This Mac has 18 GB free on a 995 GB disk, under SPEC.md's floor (the larger of 10 GB and 5%), so Roche raises a disk alert as soon as it starts.
 
 ## Next
 
-- User: record a thrashing episode (`just ctl record --duration 15m --out Tests/RocheCoreTests/Fixtures/thrashing-real.jsonl`), then retune and update [thresholds](engineering/decisions/thresholds.md).
+- User: record a thrashing episode (`just ctl record --duration 15m --out Tests/RocheCoreTests/Fixtures/thrashing-real.jsonl`, with `just thrash` or a real workload in a second terminal; see [manual checks](engineering/manual-checks.md)), then retune and update [thresholds](engineering/decisions/thresholds.md).
 - User-only manual checks in [manual-checks.md](engineering/manual-checks.md): hysteresis after quitting the offender, launch at login across a logout, and the Full Disk Access hint.

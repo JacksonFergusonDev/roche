@@ -43,8 +43,8 @@ public struct BucketTracker: Sendable {
     public mutating func restore(_ sizes: [BucketSize], events: [BucketEventCount] = []) {
         for size in sizes where entries[size.path]?.lastSized ?? 0 < size.time {
             entries[size.path, default: Entry()].lastSized = size.time
-            // How long sizing took isn't stored; assume a second, so it isn't treated as quick until measured.
-            entries[size.path]?.lastElapsed = 1
+            // Rows from before sizing time was stored count as a second, so they aren't treated as quick until measured.
+            entries[size.path]?.lastElapsed = size.elapsed ?? 1
         }
         for count in events where count.hour + 3600 > entries[count.path]?.lastSized ?? 0 {
             entries[count.path, default: Entry()].eventsSinceSized += count.events

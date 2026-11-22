@@ -228,10 +228,19 @@ import Testing
     }
 }
 
-@Test func restoredBucketsAreNotAssumedQuick() {
+@Test func restoredBucketsWithoutASizingTimeAreNotAssumedQuick() {
     var tracker = BucketTracker()
     tracker.restore([BucketSize(time: 10, path: "/a", bytes: 1, status: .ok)])
     #expect(tracker.entries["/a"]?.lastElapsed == 1)
+}
+
+@Test func restoredSizingTimesKeepQuickFoldersQuick() {
+    var tracker = BucketTracker()
+    tracker.restore([BucketSize(time: 10, path: "/a", bytes: 1, status: .ok, elapsed: 0.01)])
+    tracker.record(events: ["/a": 1])
+    #expect(tracker.entries["/a"]?.lastElapsed == 0.01)
+    // A quick folder is due again after the minimum interval, not the 25 minutes a one-second folder waits.
+    #expect(tracker.due(now: 10 + 5 * 60) == ["/a"])
 }
 
 @Test func changedFoldersGoAheadOfNeverSizedWatchlistFolders() {
