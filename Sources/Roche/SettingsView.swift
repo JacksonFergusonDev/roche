@@ -60,6 +60,15 @@ struct GeneralSettings: View {
             Text("Sends a memory and a disk notification describing your Mac right now, with working buttons.")
                 .font(.caption).foregroundStyle(.secondary)
 
+            LabeledContent("Full Disk Access") {
+                HStack {
+                    Text(model.fullDiskAccess ? "Allowed" : "Off").foregroundStyle(.secondary)
+                    Button("Permissions…") { model.showSetup?() }
+                }
+            }
+            Text("Without it, Roche skips Downloads, Documents and app data so macOS doesn't ask you about them.")
+                .font(.caption).foregroundStyle(.secondary)
+
             Button("Restore Default Settings") { model.settings = RocheSettings() }
         }
         .formStyle(.grouped)
@@ -178,6 +187,7 @@ struct DiskSettings: View {
                         if !path.isEmpty, !settings.watchlist.contains(path) { settings.watchlist.append(path) }
                         newPath = ""
                     }
+                    .disabled(!RocheSettings.isValidWatchlistEntry(newPath))
                     Button("Defaults") { settings.watchlist = RocheSettings.defaultWatchlist }
                 }
             } header: {

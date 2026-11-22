@@ -14,15 +14,19 @@ final class AppModel {
     private(set) var snapshot = MonitorSnapshot()
     var section: Section = .overview
     private(set) var notificationsAllowed = true
+    private(set) var fullDiskAccess = FolderAccess.probeFullDiskAccess()
     private(set) var loginItemEnabled = LoginItem.isEnabled
     private(set) var loginItemError: String?
     private(set) var sendingTest = false
     /// The watchlist path being typed in Settings. Kept here because SwiftUI's `@State` macro needs Xcode's plugins.
     var watchlistDraft = ""
-    /// The Full Disk Access hint shows once; it hides after you open Settings from it or dismiss it.
+    /// The Full Disk Access hint in the Disk tab; it hides after you open setup from it or dismiss it.
     private(set) var showFullDiskAccessHint = !UserDefaults.standard.bool(forKey: "fullDiskAccessHintDismissed")
     var settings: RocheSettings {
         didSet {
+            // Every change passes through the guardrails; assigning here doesn't call didSet again.
+            let clean = settings.sanitized()
+            if clean != settings { settings = clean }
             guard settings != oldValue else { return }
             saveSettings()
             notifier.writer = MessageWriter(
@@ -38,6 +42,10 @@ final class AppModel {
 
     /// Set by the app delegate: shows the popover at a section.
     var showPopover: ((Section) -> Void)?
+    /// Set by the app delegate: shows the setup window.
+    var showSetup: (() -> Void)?
+    /// Whether the setup window has been shown once. Until then it asks for permissions, not the app at launch.
+    static let setupShownKey = "setupShown"
     var onSettingsChange: ((RocheSettings) -> Void)?
 
     private let notifier = Notifier()
@@ -53,8 +61,11 @@ final class AppModel {
     }
 
     func start() async {
-        // Ask for notification permission alongside monitoring; the prompt waits for the user.
-        Task { notificationsAllowed = await notifier.requestAuthorization() }
+        // After first-run setup, ask for notifications if macOS hasn't asked yet (no prompt otherwise). On first run
+        // the setup window asks instead, next to the other permissions.
+        if UserDefaults.standard.bool(forKey: Self.setupShownKey) {
+            Task { notificationsAllowed = await notifier.requestAuthorization() }
+        }
         let heartbeat = Heartbeat()
         StallWatcher.shared.watch(heartbeat)
         let monitor = Monitor(
@@ -82,6 +93,13 @@ final class AppModel {
     func refreshPermissions() async {
         notificationsAllowed = await notifier.isAuthorized()
         loginItemEnabled = LoginItem.isEnabled
+        fullDiskAccess = FolderAccess.probeFullDiskAccess()
+    }
+
+    /// Asks for notification permission; once you've answered macOS's prompt, opens the setting instead.
+    func requestNotifications() async {
+        notificationsAllowed = await notifier.requestAuthorization()
+        if !notificationsAllowed { SystemActions.openNotificationSettings() }
     }
 
     private func saveSettings() {

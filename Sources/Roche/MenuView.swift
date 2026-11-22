@@ -343,21 +343,22 @@ struct DiskSection: View {
                     )
                     .font(.caption).foregroundStyle(.secondary)
                 }
+                if !model.fullDiskAccess && model.showFullDiskAccessHint {
+                    Notice(
+                        text:
+                            "Roche skips Downloads, Documents and app data until you give it Full Disk Access, so growth there isn't shown.",
+                        button: "Set Up…",
+                        action: {
+                            model.dismissFullDiskAccessHint()
+                            model.showSetup?()
+                        },
+                        dismiss: model.dismissFullDiskAccessHint)
+                }
                 if !report.unreadable.isEmpty {
-                    if model.showFullDiskAccessHint {
-                        Notice(
-                            text:
-                                "Roche couldn't read \(report.unreadable.count) folder\(report.unreadable.count == 1 ? "" : "s") without Full Disk Access, so their size is a lower bound.",
-                            button: "Open Settings",
-                            action: {
-                                model.dismissFullDiskAccessHint()
-                                SystemActions.openFullDiskAccessSettings()
-                            },
-                            dismiss: model.dismissFullDiskAccessHint)
-                    } else {
-                        Text("\(report.unreadable.count) folders are partly unreadable without Full Disk Access.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    Text(
+                        "\(report.unreadable.count) folder\(report.unreadable.count == 1 ? " is" : "s are") partly unreadable, so \(report.unreadable.count == 1 ? "its size is" : "their sizes are") a lower bound."
+                    )
+                    .font(.caption).foregroundStyle(.secondary)
                 }
             }
             Text("Sizes are allocated space. APFS clones and hard links can make them overcount.")

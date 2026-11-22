@@ -22,16 +22,26 @@ git clone https://github.com/JacksonFergusonDev/roche.git
 ```
 
 ```bash
-cd roche && just install
+cd roche && just signing
+```
+
+`just signing` creates a signing certificate on your Mac, once. macOS remembers permissions by an app's signature, so without it every rebuild looks like a new app and you'd have to allow Roche again. The first build afterwards may ask whether `codesign` can use the key: choose Always Allow.
+
+```bash
+just install
 ```
 
 `just install` builds Roche, copies it to `~/Applications/Roche.app` and opens it. A gauge icon appears in the menu bar.
 
 ## First launch
 
-1. **Allow notifications** when macOS asks. Without them Roche can only warn you in its menu. You can change this later in System Settings › Notifications › Roche.
-2. **Open at login**: open the Roche menu, choose Settings, and turn on "Open Roche at login".
-3. **Full Disk Access (optional)**: some folders, such as the Trash and many app containers, can't be measured without it. Roche tells you once when this matters and offers a button to the right Settings pane. Everything else works without it.
+A setup window asks for everything Roche needs in one place, so you aren't interrupted by prompts later:
+
+1. **Notifications**, so Roche can warn you. Without them it can only warn you in its menu.
+2. **Full Disk Access**, so Roche can see which folders are growing, including Downloads, Documents and app data. It reads folder sizes only, never what's in your files. Turn on Roche in the list that opens; if it isn't there, drag it in from the Finder window the setup opens. If Roche was already in the list from a build made before `just signing`, remove it with the minus button and add it again, or macOS keeps refusing the old entry. Without it, Roche skips those folders and still warns you about memory and free space.
+3. **Open at login**, so Roche keeps watching after you restart.
+
+You can reopen the window from Settings › General › Permissions.
 
 ## Using Roche
 
