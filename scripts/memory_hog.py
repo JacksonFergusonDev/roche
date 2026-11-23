@@ -144,6 +144,9 @@ def run(limits: Limits, hold: float, give_up: float) -> int:
                     f"Thrashing at {reading.allocated / GB:.2f} GB held ({rate / MB:.0f} MB/s of swap)."
                 )
             if step is Step.GROW:
+                # Still growing means traffic fell under the target: an early burst from macOS paging out other
+                # apps doesn't count towards the hold.
+                thrashing_since = None
                 chunks.append(new_chunk(pattern))
 
             if now >= next_report:

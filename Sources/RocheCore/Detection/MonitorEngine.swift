@@ -195,7 +195,12 @@ public struct MonitorEngine: Sendable {
         if let notice = thrashingNotice {
             let elapsed = now - notice.time
             let offenderChanged = topKey != nil && topKey != notice.topKey
+            // An episode stays open through its calm exit period, and the top app often changes then because the
+            // app that caused it just quit. Only remind while the Mac is still swapping heavily.
+            let stillHeavy =
+                thrashing.averageSwapRate >= settings.thrashing.swapRate || latestMemory?.pressure == .critical
             guard
+                stillHeavy,
                 elapsed >= settings.thrashing.renotifyAfter
                     || (offenderChanged && elapsed >= settings.thrashing.offenderChangeGap)
             else { return [] }

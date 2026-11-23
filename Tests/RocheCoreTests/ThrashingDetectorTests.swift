@@ -116,6 +116,24 @@ import Testing
         #expect(result.transitions.filter { $0.state == "thrashing" }.count == 1)
     }
 
+    /// Recorded on 2026-11-22 with `just record-thrashing`: calm until 2:00, `just thrash` grows and holds 9.75 GB
+    /// (its own pages swap from about 2:45, 330 to 370 MB/s), lets go at 7:56, then calm. See thresholds.md.
+    @Test func realEpisodeAlertsOnceNamingTheHogAndEnds() throws {
+        let result = Replay.run(try Fixtures.load("thrashing-real"))
+        let alerts = result.events.filter { $0.alert.kind == .thrashing }
+        // Swapping out idle apps at normal pressure (2:00 to 2:40) isn't thrashing; the hog's own paging is.
+        let first = try #require(alerts.first)
+        #expect(first.offset >= 165 && first.offset <= 225)
+        #expect(first.message.actionTitles.first == "Quit Python")
+        // No reminder once the hog has quit, even though the top app changes while the episode winds down.
+        #expect(alerts.count == 1)
+        let starts = result.transitions.filter { $0.detector == "thrashing" && $0.state == "thrashing" }
+        #expect(starts.count == 1)
+        // Swap traffic falls under the exit level by 8:45; the episode ends three quiet minutes later.
+        let end = try #require(result.transitions.first { $0.detector == "thrashing" && $0.offset > 476 })
+        #expect(end.offset >= 476 + 180 && end.offset <= 476 + 300)
+    }
+
     @Test func flappingPressureHoldsOneEpisode() throws {
         let result = Replay.run(try Fixtures.load("flapping-pressure"))
         let thrashingStarts = result.transitions.filter { $0.detector == "thrashing" && $0.state == "thrashing" }

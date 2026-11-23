@@ -21,5 +21,6 @@ What changed in each release of Roche, for people using it. Add entries under Un
 - You get at most 6 notifications an hour, whatever happens.
 - Roche keeps itself light: it pauses folder measuring when it's using too much CPU, on low battery, in Low Power Mode or when your Mac is hot, and stops adding to its history when less than 1 GB is free.
 - After a restart, Roche catches up on which folders are growing much sooner, because it remembers how long each folder takes to measure.
+- Roche no longer sends a "still swapping heavily" reminder after the app causing it has quit and things are calming down.
 - `rochectl size` gives up and names the folder if it gets stuck in one for 30 seconds.
 - `rochectl disk --window 3h` summarizes free space, the forecast and folder growth. `rochectl size <path>` measures a folder and can compare with `du`.
