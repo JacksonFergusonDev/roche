@@ -27,4 +27,4 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 ## Next
 
-- User-only manual checks in [manual-checks.md](engineering/manual-checks.md): hysteresis after quitting the offender (re-run live after the reminder fix), launch at login across a logout, and the Full Disk Access hint.
+- User-only manual checks in [manual-checks.md](engineering/manual-checks.md): launch at login across a logout, and the Full Disk Access hint.
