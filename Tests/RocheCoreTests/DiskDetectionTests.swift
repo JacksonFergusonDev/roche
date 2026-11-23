@@ -145,4 +145,70 @@ import Testing
         #expect(event.message.actionTitles.first == "Reveal Downloads")
         #expect(result.events.count <= 4)
     }
+
+    /// The recorded thrashing episode: swap files take about 7 GB of disk while memory is short, then shrink.
+    @Test func swapGrowthDuringThrashingIsNotForecastAsAFillingDisk() throws {
+        let result = Replay.run(try Fixtures.load("thrashing-real"))
+        let forecasts = result.events.filter {
+            if case .disk(let alert) = $0.alert { alert.reason != .floor } else { false }
+        }
+        #expect(forecasts.isEmpty)
+    }
+}
+
+@Suite struct DiskSwapTests {
+    func run(_ engine: inout MonitorEngine, minutes: Int, free: (Int) -> Double, swap: (Int) -> Double) -> [Alert] {
+        (0..<minutes).flatMap { minute -> [Alert] in
+            let time = Double(minute * 60)
+            let memory = MemorySample(
+                time: time, pressure: .normal, swapInRate: 0, swapOutRate: 0, swapUsedBytes: UInt64(swap(minute)))
+            let bytes = UInt64(free(minute))
+            let disk = DiskSample(
+                time: time, availableBytes: bytes, importantAvailableBytes: bytes, totalBytes: UInt64(500 * GB))
+            return engine.ingest(memory) + engine.ingest(disk)
+        }
+    }
+
+    @Test func swapFilesGrowingDoNotForecastAFullDisk() {
+        var engine = MonitorEngine()
+        // 60 GB free; swap takes 0.5 GB a minute for 20 minutes.
+        let alerts = run(&engine, minutes: 30, free: { 60 * GB - 0.5 * GB * Double(min($0, 20)) }) {
+            0.5 * GB * Double(min($0, 20))
+        }
+        #expect(alerts.isEmpty)
+        #expect(engine.latestForecast?.timeToFull == nil)
+        // The forecast still reports real free space.
+        #expect(engine.latestForecast?.availableBytes == UInt64(50 * GB))
+    }
+
+    @Test func aRealFillWhileSwapIsSteadyStillForecasts() throws {
+        var engine = MonitorEngine()
+        let alerts = run(&engine, minutes: 15, free: { 60 * GB - 2 * GB * Double($0) }) { _ in 4 * GB }
+        let alert = try #require(alerts.first)
+        guard case .disk(let disk) = alert else {
+            Issue.record("expected a disk alert")
+            return
+        }
+        #expect(disk.reason != .floor)
+        #expect(disk.forecast.timeToFull != nil)
+    }
+
+    @Test func seededTrendUsesTheSwapAtEachSample() {
+        let memory = (0..<20).map {
+            MemorySample(
+                time: Double($0 * 60), pressure: .normal, swapInRate: 0, swapOutRate: 0,
+                swapUsedBytes: UInt64(0.5 * GB * Double($0)))
+        }
+        let disk = (0..<20).map {
+            let bytes = UInt64(60 * GB - 0.5 * GB * Double($0))
+            return DiskSample(
+                time: Double($0 * 60), availableBytes: bytes, importantAvailableBytes: bytes,
+                totalBytes: UInt64(500 * GB))
+        }
+        var engine = MonitorEngine()
+        engine.seed(apps: [], disk: disk, buckets: [], snapshots: nil, memory: memory)
+        #expect(engine.latestForecast?.timeToFull == nil)
+        #expect(MonitorEngine.swapUsed(at: -5, in: memory) == 0)
+        #expect(MonitorEngine.swapUsed(at: 90, in: memory) == UInt64(0.5 * GB))
+    }
 }

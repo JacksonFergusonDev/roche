@@ -122,7 +122,8 @@ actor Monitor {
             let disk = try await store.diskSamples(since: now - 25 * 3600)
             let buckets = try await store.bucketSizes(since: now - 25 * 3600)
             let snapshots = try await store.latestSnapshotCount()?.count
-            engine.seed(apps: apps, disk: disk, buckets: buckets, snapshots: snapshots)
+            let memory = try await store.memorySamples(since: now - engine.forecaster.longWindow - 5 * 60)
+            engine.seed(apps: apps, disk: disk, buckets: buckets, snapshots: snapshots, memory: memory)
             if let json = try await store.state("disk.notice"), !json.isEmpty,
                 let memory = try? JSONDecoder().decode(MonitorEngine.DiskMemory.self, from: Data(json.utf8))
             {

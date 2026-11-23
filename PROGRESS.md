@@ -17,12 +17,11 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 - M6 merged (PR 4): README, footprint under the goal (0.28% CPU awake, 24 to 28 MB), and stall recovery in three layers ([self-recovery](engineering/decisions/self-recovery.md)).
 - Permissions and guardrails merged (PR 5): a setup window asks for notifications, Full Disk Access and open at login once; a stable signing identity keeps grants across rebuilds (verified on this Mac, see [permissions](engineering/decisions/permissions.md)); no guarded folder is read without Full Disk Access; [guardrails](engineering/decisions/guardrails.md) cap notifications, CPU, memory and history writes. Every milestone in SPEC.md is done.
-- Thrashing retuned against a recorded episode (`just record-thrashing`): the 40 MB/s entry threshold stays, the exit level rose to half of it, and reminders need heavy swapping right now. See [thresholds](engineering/decisions/thresholds.md).
+- Thrashing retuned against a recorded episode (`just record-thrashing`): the 40 MB/s entry threshold stays, the exit level rose to half of it, and reminders need heavy swapping right now. See [thresholds](engineering/decisions/thresholds.md). The disk forecast leaves out swap files, so thrashing no longer raises "disk will be full" alerts ([disk forecast](engineering/decisions/disk-forecast.md)).
 
 ## Unresolved
 
 - The thrashing recording uses the memory hog, the worst case. Real-app thrashing may be milder; record one if alerts seem late or missing.
-- Swap growth during thrashing reads as disk use, so the disk forecast raises "full in about 19 minutes" alerts during an episode.
 - Without Full Disk Access, guarded folders are skipped and the Trash and some container caches are reported as unreadable. This Mac now has Full Disk Access.
 - This Mac has 18 GB free on a 995 GB disk, under SPEC.md's floor (the larger of 10 GB and 5%), so Roche raises a disk alert as soon as it starts.
 
