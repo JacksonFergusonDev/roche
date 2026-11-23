@@ -25,6 +25,11 @@ public struct MonitorEngine: Sendable {
 
     private var appHistory: [AppSample] = []
     private var diskHistory: [DiskSample] = []
+    /// Disk samples with the swap in use at the time added back to free space. Swap files grow on the disk while
+    /// memory is short and shrink once it calms, so the forecast trend leaves them out. Thresholds such as the floor
+    /// still use real free space.
+    private var trendHistory: [DiskSample] = []
+    private var swapUsed: UInt64 = 0
     private var bucketHistory: [BucketSize] = []
     private var thrashingNotice: (time: TimeInterval, topKey: String?)?
     private var diskNotice: (time: TimeInterval, reason: DiskAlertReason, timeToFull: TimeInterval?, available: UInt64)?
@@ -66,18 +71,45 @@ public struct MonitorEngine: Sendable {
     // MARK: Inputs
 
     /// Fills history from the database at launch without running the detectors, so growth figures work at once.
-    public mutating func seed(apps: [AppSample], disk: [DiskSample], buckets: [BucketSize], snapshots: Int?) {
+    /// `memory` supplies the swap in use at each disk sample; without it the seeded trend assumes no swap.
+    public mutating func seed(
+        apps: [AppSample], disk: [DiskSample], buckets: [BucketSize], snapshots: Int?, memory: [MemorySample] = []
+    ) {
         appHistory = apps
         diskHistory = disk
+        trendHistory = disk.map { Self.withoutSwap($0, swap: Self.swapUsed(at: $0.time, in: memory)) }
+        if let last = memory.last { swapUsed = last.swapUsedBytes }
         bucketHistory = buckets
         latestApps = apps.last
         latestDisk = disk.last
         snapshotCount = snapshots
-        if let last = disk.last { latestForecast = forecaster.forecast(diskHistory, now: last.time) }
+        if let last = disk.last { latestForecast = diskForecast(now: last.time) }
+    }
+
+    /// The swap in use at `time`: from the last memory sample at or before it, or the first one after.
+    static func swapUsed(at time: TimeInterval, in memory: [MemorySample]) -> UInt64 {
+        (memory.last { $0.time <= time } ?? memory.first)?.swapUsedBytes ?? 0
+    }
+
+    static func withoutSwap(_ sample: DiskSample, swap: UInt64) -> DiskSample {
+        var adjusted = sample
+        let (sum, overflow) = sample.availableBytes.addingReportingOverflow(swap)
+        adjusted.availableBytes = overflow ? .max : sum
+        return adjusted
+    }
+
+    /// The trend from `trendHistory`, reported against real free space.
+    private func diskForecast(now: TimeInterval) -> DiskForecast? {
+        guard var forecast = forecaster.forecast(trendHistory, now: now),
+            let latest = diskHistory.last(where: { $0.time <= now })
+        else { return nil }
+        forecast.availableBytes = latest.availableBytes
+        return forecast
     }
 
     public mutating func ingest(_ sample: MemorySample) -> [Alert] {
         latestMemory = sample
+        swapUsed = sample.swapUsedBytes
         if case .ended = thrashing.ingest(sample) { thrashingNotice = nil }
         return thrashingAlerts(now: sample.time)
     }
@@ -93,7 +125,9 @@ public struct MonitorEngine: Sendable {
         latestDisk = sample
         diskHistory.append(sample)
         diskHistory.removeAll { $0.time < sample.time - 25 * 3600 }
-        guard let forecast = forecaster.forecast(diskHistory, now: sample.time) else { return [] }
+        trendHistory.append(Self.withoutSwap(sample, swap: swapUsed))
+        trendHistory.removeAll { $0.time < sample.time - 2 * forecaster.longWindow }
+        guard let forecast = diskForecast(now: sample.time) else { return [] }
         latestForecast = forecast
         if case .cleared = disk.ingest(forecast) { diskNotice = nil }
         return diskAlerts(forecast: forecast, now: sample.time)

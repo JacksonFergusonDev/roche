@@ -11,6 +11,14 @@ Decision:
 - Time to full uses the faster of the two falling rates, as SPEC.md says.
 - The short fit needs only three samples spanning two minutes; the long fit needs fifteen minutes of samples.
 
+## Swap files
+
+Question: macOS keeps swap files on the data volume, so heavy swapping uses disk. Should the forecast count that?
+
+Finding: in the recorded thrashing episode (`thrashing-real`, 2026-11-22, macOS 27.2.1), free space fell from 35.4 GB to 27.8 GB in two minutes as swap in use rose from 2.2 GB to 9.5 GB, and the short fit raised "full in about 19 minutes" at 3:05. Free space plus swap in use stayed between 36.8 and 38.2 GB for the whole 15 minutes, and free space came back as swap shrank.
+
+Decision: both fits run on free space plus the swap in use at each sample (the latest memory sample's `swapUsedBytes`; at launch, the stored memory samples). Free space shown, time to full and the floor still use real free space, so a disk that is actually short still alerts. Swap that fills the disk anyway is left to the floor alert: by then macOS is already warning about application memory.
+
 Repeat notifications for the same reason (time to full halving, free space halving below the floor) wait at least 5 minutes; escalating to a stronger reason (forecast to floor to urgent) notifies at once. Without the gap, the download fixture sent four notifications in four minutes.
 
 Revisit if real recordings show the step filter hiding genuine bursts, for example a build that writes 2 GB a minute for a few minutes, which the short window should still catch.
