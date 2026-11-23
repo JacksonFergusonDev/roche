@@ -26,5 +26,5 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 ## Next
 
-- User: record a thrashing episode (`just ctl record --duration 15m --out Tests/RocheCoreTests/Fixtures/thrashing-real.jsonl`, with `just thrash` or a real workload in a second terminal; see [manual checks](engineering/manual-checks.md)), then retune and update [thresholds](engineering/decisions/thresholds.md).
+- User: record a thrashing episode (`just record-thrashing`; see [manual checks](engineering/manual-checks.md)), then retune and update [thresholds](engineering/decisions/thresholds.md).
 - User-only manual checks in [manual-checks.md](engineering/manual-checks.md): hysteresis after quitting the offender, launch at login across a logout, and the Full Disk Access hint.

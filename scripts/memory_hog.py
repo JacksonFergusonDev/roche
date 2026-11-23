@@ -1,8 +1,10 @@
 """Cause real swap thrashing on purpose, for recording a fixture and checking Roche's memory alerts.
 
-The hog fills memory with random (incompressible) data in chunks until macOS starts swapping, takes
-`--overshoot` more, then keeps touching every page for `--hold` minutes so pages keep moving in and out of
-swap. Then it lets go and exits. Ctrl-C lets go at once.
+The hog holds random (incompressible) data and touches every page of it, over and over. While memory isn't
+short, macOS just pushes idle pages of other apps out and the hog runs at memory speed: no thrashing. So the
+hog keeps growing until swap traffic during its sweeps stays above `--target` MB/s, which means its own pages
+are being swapped out and back in. From then it holds for `--hold` minutes, growing again if traffic falls
+off, then lets go and exits. Ctrl-C lets go at once.
 
 Swap files live on the disk, so the hog never grows while free disk space is under `--min-free`, and lets go
 early if it falls under half of that.
@@ -23,30 +25,32 @@ from enum import Enum
 GB = 1024**3
 MB = 1024**2
 CHUNK = 256 * MB
-PAGE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 16384
+PAGE = os.sysconf("SC_PAGE_SIZE")
 DATA_VOLUME = "/System/Volumes/Data" if os.path.isdir("/System/Volumes/Data") else "/"
 
-_SWAP_USED = re.compile(r"used\s*=\s*([\d.]+)([KMGT])")
-_UNITS = {"K": 1024, "M": MB, "G": GB, "T": 1024 * GB}
+_PAGE_SIZE = re.compile(r"page size of (\d+) bytes")
+_COUNTER = re.compile(r"^(Swapins|Swapouts):\s+(\d+)\.?$", re.MULTILINE)
 
 
-def parse_swap_used(text: str) -> int:
-    """Bytes of swap in use, from `sysctl vm.swapusage` output."""
-    match = _SWAP_USED.search(text)
-    if not match:
-        raise ValueError(f"unexpected vm.swapusage output: {text!r}")
-    return int(float(match.group(1)) * _UNITS[match.group(2)])
+def parse_swap_bytes(text: str) -> int:
+    """Bytes swapped in plus swapped out since boot, from `vm_stat` output."""
+    page = _PAGE_SIZE.search(text)
+    counters = dict(_COUNTER.findall(text))
+    if not page or set(counters) != {"Swapins", "Swapouts"}:
+        raise ValueError(f"unexpected vm_stat output: {text[:200]!r}")
+    return (int(counters["Swapins"]) + int(counters["Swapouts"])) * int(page.group(1))
 
 
 class Step(Enum):
     GROW = "grow"
-    HOLD = "hold"
+    KEEP = "keep"
     RELEASE = "release"
 
 
 @dataclass(frozen=True)
 class Limits:
-    overshoot: int
+    target: float
+    """Bytes per second of swap traffic that counts as thrashing."""
     maximum: int
     min_free: int
 
@@ -54,39 +58,26 @@ class Limits:
 @dataclass(frozen=True)
 class Reading:
     allocated: int
-    swap_used: int
+    swap_rate: float
     free_disk: int
 
 
-def next_step(
-    limits: Limits, swap_at_start: int, swapping_since: int | None, now: Reading
-) -> Step:
-    """What to do next. `swapping_since` is how much was allocated when swap first grew, or None if it hasn't."""
+def next_step(limits: Limits, now: Reading) -> Step:
+    """Grow while swap traffic is under the target and there's room to; let go if the disk gets very low."""
     if now.free_disk < limits.min_free // 2:
         return Step.RELEASE
-    if now.allocated >= limits.maximum or now.free_disk < limits.min_free:
-        return Step.HOLD
-    if (
-        swapping_since is not None
-        and now.allocated >= swapping_since + limits.overshoot
-    ):
-        return Step.HOLD
+    if now.swap_rate >= limits.target:
+        return Step.KEEP
+    if now.allocated + CHUNK > limits.maximum or now.free_disk < limits.min_free:
+        return Step.KEEP
     return Step.GROW
 
 
-def started_swapping(swap_at_start: int, swap_used: int) -> bool:
-    """Swap counts as started once it has grown by more than 256 MB since the hog began."""
-    return swap_used - swap_at_start > CHUNK
-
-
-def swap_used() -> int:
+def swapped_bytes() -> int:
     output = subprocess.run(
-        ["/usr/sbin/sysctl", "-n", "vm.swapusage"],
-        capture_output=True,
-        text=True,
-        check=True,
+        ["/usr/bin/vm_stat"], capture_output=True, text=True, check=True
     ).stdout
-    return parse_swap_used(output)
+    return parse_swap_bytes(output)
 
 
 def free_disk() -> int:
@@ -103,6 +94,13 @@ def physical_memory() -> int:
     return int(output.strip())
 
 
+def new_chunk(pattern: bytes) -> bytearray:
+    chunk = bytearray(CHUNK)
+    for offset in range(0, CHUNK, len(pattern)):
+        chunk[offset : offset + len(pattern)] = pattern
+    return chunk
+
+
 def touch(chunks: list[bytearray]) -> None:
     """Write one byte in every page, so each page has to be in memory."""
     for chunk in chunks:
@@ -115,57 +113,53 @@ def log(message: str) -> None:
     print(f"[{time.strftime('%H:%M:%S')}] {message}", flush=True)
 
 
-def run(limits: Limits, hold: float) -> int:
+def run(limits: Limits, hold: float, give_up: float) -> int:
     pattern = os.urandom(16 * MB)
     chunks: list[bytearray] = []
-    swap_at_start = swap_used()
-    swapping_since: int | None = None
+    started = time.monotonic()
+    thrashing_since: float | None = None
+    next_report = started
     log(
-        f"Swap in use: {swap_at_start / GB:.1f} GB, free disk: {free_disk() / GB:.1f} GB. "
-        f"Growing until macOS swaps, then {limits.overshoot / GB:g} GB more (at most {limits.maximum / GB:g} GB)."
+        f"Free disk: {free_disk() / GB:.1f} GB. Growing until swap traffic stays above "
+        f"{limits.target / MB:g} MB/s (at most {limits.maximum / GB:g} GB), then holding for {hold:g} minutes."
     )
     try:
         while True:
-            reading = Reading(len(chunks) * CHUNK, swap_used(), free_disk())
-            if swapping_since is None and started_swapping(
-                swap_at_start, reading.swap_used
-            ):
-                swapping_since = reading.allocated
-                log(f"macOS started swapping at {reading.allocated / GB:.1f} GB held.")
-            step = next_step(limits, swap_at_start, swapping_since, reading)
+            before, began = swapped_bytes(), time.monotonic()
+            touch(chunks)
+            elapsed = max(time.monotonic() - began, 0.001)
+            rate = (swapped_bytes() - before) / elapsed
+            now = time.monotonic()
+            reading = Reading(len(chunks) * CHUNK, rate, free_disk())
+
+            step = next_step(limits, reading)
             if step is Step.RELEASE:
                 log(
                     f"Free disk fell to {reading.free_disk / GB:.1f} GB. Letting go early."
                 )
                 return 1
-            if step is Step.HOLD:
-                break
-            chunk = bytearray(CHUNK)
-            for offset in range(0, CHUNK, len(pattern)):
-                chunk[offset : offset + len(pattern)] = pattern
-            chunks.append(chunk)
-            if len(chunks) % 4 == 0:
+            if rate >= limits.target and thrashing_since is None:
+                thrashing_since = now
                 log(
-                    f"Holding {len(chunks) * CHUNK / GB:.1f} GB, swap {reading.swap_used / GB:.1f} GB."
+                    f"Thrashing at {reading.allocated / GB:.2f} GB held ({rate / MB:.0f} MB/s of swap)."
                 )
+            if step is Step.GROW:
+                chunks.append(new_chunk(pattern))
 
-        log(
-            f"Holding {len(chunks) * CHUNK / GB:.1f} GB for {hold:g} minutes, touching every page."
-        )
-        deadline = time.monotonic() + hold * 60
-        sweeps = 0
-        next_report = time.monotonic() + 15
-        while time.monotonic() < deadline:
-            touch(chunks)
-            sweeps += 1
-            if free_disk() < limits.min_free // 2:
-                log("Free disk is low. Letting go early.")
-                return 1
-            if time.monotonic() >= next_report:
-                next_report += 15
-                log(f"{sweeps} sweeps, swap {swap_used() / GB:.1f} GB.")
-        log("Done. Letting go.")
-        return 0
+            if now >= next_report:
+                next_report = now + 15
+                log(
+                    f"Holding {reading.allocated / GB:.2f} GB, swap traffic {rate / MB:.0f} MB/s."
+                )
+            if thrashing_since is not None and now - thrashing_since >= hold * 60:
+                log("Done. Letting go.")
+                return 0
+            if thrashing_since is None and now - started >= give_up * 60:
+                log(
+                    f"No thrashing after {give_up:g} minutes at {reading.allocated / GB:.2f} GB. "
+                    "Raise --max to hold more. Letting go."
+                )
+                return 2
     except KeyboardInterrupt:
         log("Stopped. Letting go.")
         return 130
@@ -178,10 +172,10 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument(
-        "--overshoot",
+        "--target",
         type=float,
-        default=2,
-        help="GB to take after swapping starts (default 2)",
+        default=100,
+        help="MB/s of swap traffic to hold (default 100)",
     )
     parser.add_argument(
         "--hold", type=float, default=5, help="minutes to keep thrashing (default 5)"
@@ -195,10 +189,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--min-free", type=float, default=8, help="GB of free disk to keep (default 8)"
     )
+    parser.add_argument(
+        "--give-up",
+        type=float,
+        default=10,
+        help="minutes to try before giving up (default 10)",
+    )
     args = parser.parse_args(argv)
 
     limits = Limits(
-        overshoot=int(args.overshoot * GB),
+        target=args.target * MB,
         maximum=int(args.max * GB) if args.max else physical_memory(),
         min_free=int(args.min_free * GB),
     )
@@ -208,7 +208,7 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
-    return run(limits, args.hold)
+    return run(limits, args.hold, args.give_up)
 
 
 if __name__ == "__main__":

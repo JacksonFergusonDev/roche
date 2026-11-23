@@ -63,6 +63,20 @@ ctl *args:
 thrash *args:
     {{ script_python }} memory_hog.py {{ args }}
 
+# Record a thrashing episode as a fixture: 2 calm minutes, `just thrash`, then calm until 15 minutes are up
+record-thrashing out="Tests/RocheCoreTests/Fixtures/thrashing-real.jsonl":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    swift build --product rochectl
+    "$(swift build --show-bin-path)/rochectl" record --duration 15m --out "{{ out }}" &
+    recorder=$!
+    trap 'kill $recorder 2>/dev/null || true' EXIT
+    sleep 120
+    {{ script_python }} memory_hog.py || echo "The hog stopped early; the recording continues."
+    wait $recorder
+    trap - EXIT
+    printf "\n{{ green }}✔ Recorded {{ out }}{{ nc }}\n"
+
 # Stream the app's log
 logs:
     log stream --level debug --predicate 'subsystem == "me.jacksonferguson.roche"'
