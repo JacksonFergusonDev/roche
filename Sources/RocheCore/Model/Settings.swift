@@ -58,8 +58,9 @@ public struct ThrashingThresholds: Codable, Sendable, Equatable {
     public var criticalDuration: TimeInterval = 30
     /// Calm conditions must hold this long to end an episode.
     public var exitDuration: TimeInterval = 180
-    /// Swap traffic must stay below this fraction of `swapRate` to count as calm.
-    public var exitFraction: Double = 0.25
+    /// Swap traffic must stay below this fraction of `swapRate` to count as calm. Half, not a quarter: after a real
+    /// episode, single bursts lifted the 45-second average to 13 MB/s (see engineering/decisions/thresholds.md).
+    public var exitFraction: Double = 0.5
     /// Re-notify when an episode lasts this long after the last notification.
     public var renotifyAfter: TimeInterval = 15 * 60
     /// Minimum gap before re-notifying because the top app changed, so two close apps don't ping-pong.

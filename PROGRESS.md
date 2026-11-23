@@ -9,22 +9,23 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 - M0 done: the skeleton builds, tests, bundles (`just bundle` gives `build/Roche.app`, signed with the local identity from `just signing` or ad hoc without it) and passes the prek hooks. `rochectl` uses `swift-argument-parser`.
 - M1 to M3 done: memory, process and disk samplers (`rochectl sample`, `rochectl memory`, `rochectl record`); SQLite storage with migrations, rollups and retention (`rochectl status`, `prune`, `db-path`); the thrashing state machine, disk forecast and detector, growth report, alert text and notification policy in `MonitorEngine` (`rochectl replay`). Fixtures cover a recorded calm baseline and generated thrashing, flapping and disk cases.
 - M4 done except notification delivery: the menu bar app samples on timers in a `Monitor` actor, stores history, shows a popover (Overview, Memory, Disk), posts alerts through `UNUserNotificationCenter` with Quit, Reveal, Show details and Snooze actions, and has a Settings window with thresholds, watchlist, activity monitor and launch at login.
-- M6 done except the real-thrashing retune (see Current).
+- M6 done, including the retune against a recorded thrashing episode.
 - M5 done: FSEvents on the data volume folded into buckets with a resumable event ID, a resumable `getattrlistbulk` sizer (matches `du -skx`) run within a 0.25-second-per-minute budget, the watchlist, the local snapshot count, and growth reports in alerts, the menu and `rochectl disk`. `rochectl size` benchmarks against `du`.
 - Tests run through `scripts/swift-test.sh` because Swift Testing needs an explicit plugin path under the Command Line Tools. See [toolchain notes](engineering/toolchain.md).
 
 ## Current
 
 - M6 merged (PR 4): README, footprint under the goal (0.28% CPU awake, 24 to 28 MB), and stall recovery in three layers ([self-recovery](engineering/decisions/self-recovery.md)).
-- Permissions and guardrails merged (PR 5): a setup window asks for notifications, Full Disk Access and open at login once; a stable signing identity keeps grants across rebuilds (verified on this Mac, see [permissions](engineering/decisions/permissions.md)); no guarded folder is read without Full Disk Access; [guardrails](engineering/decisions/guardrails.md) cap notifications, CPU, memory and history writes. Every milestone in SPEC.md is done except one M6 item: retuning thrashing against a real episode, which needs a recording from the user.
+- Permissions and guardrails merged (PR 5): a setup window asks for notifications, Full Disk Access and open at login once; a stable signing identity keeps grants across rebuilds (verified on this Mac, see [permissions](engineering/decisions/permissions.md)); no guarded folder is read without Full Disk Access; [guardrails](engineering/decisions/guardrails.md) cap notifications, CPU, memory and history writes. Every milestone in SPEC.md is done.
+- Thrashing retuned against a recorded episode (`just record-thrashing`): the 40 MB/s entry threshold stays, the exit level rose to half of it, and reminders need heavy swapping right now. See [thresholds](engineering/decisions/thresholds.md).
 
 ## Unresolved
 
-- Thrashing defaults come from a calm baseline only; a real thrashing episode is still needed. See [thresholds](engineering/decisions/thresholds.md).
+- The thrashing recording uses the memory hog, the worst case. Real-app thrashing may be milder; record one if alerts seem late or missing.
+- Swap growth during thrashing reads as disk use, so the disk forecast raises "full in about 19 minutes" alerts during an episode.
 - Without Full Disk Access, guarded folders are skipped and the Trash and some container caches are reported as unreadable. This Mac now has Full Disk Access.
 - This Mac has 18 GB free on a 995 GB disk, under SPEC.md's floor (the larger of 10 GB and 5%), so Roche raises a disk alert as soon as it starts.
 
 ## Next
 
-- User: record a thrashing episode (`just record-thrashing`; see [manual checks](engineering/manual-checks.md)), then retune and update [thresholds](engineering/decisions/thresholds.md).
-- User-only manual checks in [manual-checks.md](engineering/manual-checks.md): hysteresis after quitting the offender, launch at login across a logout, and the Full Disk Access hint.
+- User-only manual checks in [manual-checks.md](engineering/manual-checks.md): hysteresis after quitting the offender (re-run live after the reminder fix), launch at login across a logout, and the Full Disk Access hint.
