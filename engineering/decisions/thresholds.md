@@ -26,3 +26,7 @@ Status: tuned against a calm baseline and a recorded thrashing episode on one 16
 
 - A recording of real apps thrashing exists: check that it clears 40 MB/s at warning pressure, since the hog's pattern (every page touched in a loop) is the worst case.
 - Users on 8 GB Macs report missed or spurious alerts; the threshold may need to scale with physical memory.
+
+## Menu status
+
+The menu and menu bar icon follow `ThrashingDetector.status`, not `state`. `state` keeps an episode open through three quiet minutes and holds `elevated` for a minute so notifications don't flap; that made the menu say "Swapping heavily" for minutes after you quit the app causing it (reported 2026-11-24). `status` uses the last 15 seconds of samples: `recovering` while an episode is open but swapping has eased, and `calm` as soon as pressure is normal and swap traffic is under the exit level. Notifications still follow `state`. The app list also refreshes when any app quits or the menu opens, at most every 3 seconds, so a quit app's memory leaves the list at once.

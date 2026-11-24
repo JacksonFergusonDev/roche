@@ -16,6 +16,16 @@ public enum ThrashingState: String, Codable, Sendable, Comparable {
     public static func < (lhs: ThrashingState, rhs: ThrashingState) -> Bool { lhs.rank < rhs.rank }
 }
 
+/// What memory looks like right now, for the menu and the menu bar icon. Notifications follow `ThrashingState`, which
+/// holds an episode open through a few quiet minutes; this follows the last few samples so the menu reacts at once.
+public enum MemoryStatus: String, Codable, Sendable {
+    case calm
+    case elevated
+    /// An episode is still open for notifications, but swapping has already eased.
+    case recovering
+    case thrashing
+}
+
 /// A state machine over memory samples with hysteresis, so it doesn't flap.
 ///
 /// - Enters `thrashing` when, over the sliding window, pressure stayed at least warning and swap traffic averaged at
@@ -119,5 +129,19 @@ public struct ThrashingDetector: Sendable {
             return .calm
         }
         return .elevated
+    }
+
+    /// How far back `status` looks: three samples at the normal 5-second cadence, enough to smooth one burst.
+    public static let statusWindow: TimeInterval = 15
+
+    /// The live view of memory, without the exit and calm holds that keep notifications from flapping.
+    public var status: MemoryStatus {
+        guard let last = window.last else { return state == .thrashing ? .thrashing : .calm }
+        let recent = window.filter { $0.time > last.time - Self.statusWindow }
+        let rate = recent.map(\.swapRate).reduce(0, +) / Double(recent.count)
+        let heavy = last.pressure == .critical || rate >= thresholds.swapRate
+        if state == .thrashing { return heavy ? .thrashing : .recovering }
+        let raised = last.pressure >= .warning || rate >= thresholds.swapRate * thresholds.exitFraction
+        return raised ? .elevated : .calm
     }
 }

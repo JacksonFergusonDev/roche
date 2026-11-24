@@ -25,7 +25,7 @@ git clone https://github.com/JacksonFergusonDev/roche.git
 cd roche && just signing
 ```
 
-`just signing` creates a signing certificate on your Mac, once. macOS remembers permissions by an app's signature, so without it every rebuild looks like a new app and you'd have to allow Roche again. The first build afterwards may ask whether `codesign` can use the key: choose Always Allow.
+`just signing` creates a signing certificate on your Mac, once. macOS remembers permissions by an app's signature, so without it every rebuild looks like a new app and you'd have to allow Roche again. It asks for your login password once so builds can use the key without asking each time. If builds still ask, run `just signing` again.
 
 ```bash
 just install

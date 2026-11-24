@@ -6,6 +6,7 @@ import os
 struct MonitorSnapshot: Sendable {
     var memory: MemorySample?
     var thrashingState: ThrashingState = .calm
+    var memoryStatus: MemoryStatus = .calm
     var swapWindowRate: Double = 0
     var apps: [AlertApp] = []
     var disk: DiskSample?
@@ -19,7 +20,7 @@ struct MonitorSnapshot: Sendable {
     var freeHistory: [DiskSample] = []
     var storageError: String?
 
-    var isAlerting: Bool { thrashingState == .thrashing || diskState == .alert }
+    var isAlerting: Bool { memoryStatus == .thrashing || diskState == .alert }
 }
 
 /// Owns the samplers, the database and the engine, and runs them on timers off the main actor.
@@ -152,18 +153,7 @@ actor Monitor {
             pending.memory.append(sample)
             var alerts = engine.ingest(sample)
             if schedule.appsDue(now: reading.time, last: lastAppSample, pressure: reading.pressure) {
-                let (processes, skipped) = processSampler.read()
-                let apps = AppSample(
-                    time: reading.time, groups: AppGrouping.topGroups(processes, limit: 20),
-                    skippedProcesses: skipped)
-                lastAppSample = reading.time
-                // Detection uses every sample; history only needs one a minute for 15- and 60-minute growth, which
-                // keeps 14 days of app samples near 12 MB even when pressure stays elevated for days.
-                if reading.time - lastStoredAppSample >= schedule.appInterval - 1 {
-                    lastStoredAppSample = reading.time
-                    pending.apps.append(apps)
-                }
-                alerts += engine.ingest(apps)
+                alerts += sampleApps(at: reading.time)
             }
             await handle(alerts)
             await flush(force: false)
@@ -171,6 +161,30 @@ actor Monitor {
         } catch {
             log.error("memory sample failed: \(error)")
         }
+    }
+
+    private func sampleApps(at time: TimeInterval) -> [Alert] {
+        let (processes, skipped) = processSampler.read()
+        let apps = AppSample(
+            time: time, groups: AppGrouping.topGroups(processes, limit: 20), skippedProcesses: skipped)
+        lastAppSample = time
+        // Detection uses every sample; history only needs one a minute for 15- and 60-minute growth, which keeps
+        // 14 days of app samples near 12 MB even when pressure stays elevated for days.
+        if time - lastStoredAppSample >= schedule.appInterval - 1 {
+            lastStoredAppSample = time
+            pending.apps.append(apps)
+        }
+        return engine.ingest(apps)
+    }
+
+    /// Measures apps now instead of at the next scheduled sample, when an app quits or the menu opens, so the list
+    /// doesn't show memory an app has already given back. At most once every few seconds.
+    func refreshApps() async {
+        let now = Date().timeIntervalSince1970
+        guard now - (lastAppSample ?? 0) >= schedule.minimumAppRefresh else { return }
+        log.debug("apps refreshed on demand")
+        await handle(sampleApps(at: now))
+        await publish()
     }
 
     private func diskTick() async {
@@ -283,6 +297,7 @@ actor Monitor {
         return MonitorSnapshot(
             memory: engine.latestMemory,
             thrashingState: engine.thrashing.state,
+            memoryStatus: engine.thrashing.status,
             swapWindowRate: engine.thrashing.averageSwapRate,
             apps: (engine.latestApps?.groups ?? []).prefix(5).map { AlertApp(group: $0, growth: growth[$0.key]) },
             disk: engine.latestDisk,

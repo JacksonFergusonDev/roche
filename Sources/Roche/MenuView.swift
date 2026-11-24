@@ -149,8 +149,9 @@ struct MemoryHeadline: View {
     }
 
     private var headline: String {
-        switch snapshot.thrashingState {
+        switch snapshot.memoryStatus {
         case .thrashing: "Swapping heavily"
+        case .recovering: "Recovering from heavy swapping"
         case .elevated:
             snapshot.memory?.pressure == .critical ? "Memory pressure is critical" : "Memory pressure is up"
         case .calm: "Memory is fine"
@@ -158,9 +159,9 @@ struct MemoryHeadline: View {
     }
 
     private var color: Color {
-        switch snapshot.thrashingState {
+        switch snapshot.memoryStatus {
         case .thrashing: .red
-        case .elevated: .yellow
+        case .recovering, .elevated: .yellow
         case .calm: .green
         }
     }

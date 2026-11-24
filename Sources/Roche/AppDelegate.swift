@@ -137,6 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if let section { model.section = section }
         guard let button = statusItem?.button else { return }
         Task { await model.refreshPermissions() }
+        model.refreshApps()
         NSApp.activate()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
@@ -155,7 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let (symbol, description): (String, String) =
             if snapshot.isAlerting {
                 ("gauge.with.dots.needle.100percent", "Roche: needs attention")
-            } else if snapshot.thrashingState == .elevated {
+            } else if snapshot.memoryStatus == .elevated || snapshot.memoryStatus == .recovering {
                 ("gauge.with.dots.needle.67percent", "Roche: memory pressure is up")
             } else {
                 ("gauge.with.dots.needle.33percent", "Roche: all clear")

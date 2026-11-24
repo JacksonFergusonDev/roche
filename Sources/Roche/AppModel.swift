@@ -51,6 +51,7 @@ final class AppModel {
     private let notifier = Notifier()
     private(set) var monitor: Monitor?
     private var attributor: Attributor?
+    private var terminationObserver: NSObjectProtocol?
     private let log = Logger(subsystem: Roche.logSubsystem, category: "app")
     private static let settingsKey = "settings"
 
@@ -79,9 +80,21 @@ final class AppModel {
         let attributor = Attributor(monitor: monitor, heartbeat: heartbeat)
         self.attributor = attributor
         await attributor.start(settings: settings)
+        // When an app quits, measure apps again right away so its memory leaves the list now, not at the next sample.
+        terminationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didTerminateApplicationNotification, object: nil, queue: .main
+        ) { _ in
+            Task { await monitor.refreshApps() }
+        }
+    }
+
+    /// Measures apps now, for example when the menu opens.
+    func refreshApps() {
+        Task { await monitor?.refreshApps() }
     }
 
     func stop() async {
+        if let terminationObserver { NSWorkspace.shared.notificationCenter.removeObserver(terminationObserver) }
         await attributor?.stop()
         await monitor?.stop()
     }

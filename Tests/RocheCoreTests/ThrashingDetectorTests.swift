@@ -83,6 +83,37 @@ import Testing
         #expect(detector.state == .calm)
     }
 
+    @Test func statusShowsRecoveryWithinSecondsWhileTheEpisodeStaysOpen() {
+        var detector = ThrashingDetector()
+        _ = feed(&detector, from: 0, seconds: 120, pressure: .warning, swap: 60 * MB)
+        #expect(detector.status == .thrashing)
+        // The offender quits: three quiet samples are enough for the menu, while notifications wait minutes.
+        _ = feed(&detector, from: 120, seconds: 15, pressure: .normal, swap: 0)
+        #expect(detector.state == .thrashing)
+        #expect(detector.status == .recovering)
+        // Heavy swapping again shows at once.
+        _ = feed(&detector, from: 135, seconds: 15, pressure: .warning, swap: 60 * MB)
+        #expect(detector.status == .thrashing)
+    }
+
+    @Test func statusIsCalmAsSoonAsPressureAndSwapSettle() {
+        var detector = ThrashingDetector()
+        _ = feed(&detector, from: 0, seconds: 10, pressure: .warning, swap: 0)
+        #expect(detector.status == .elevated)
+        _ = feed(&detector, from: 10, seconds: 15, pressure: .normal, swap: 0)
+        // The detector holds elevated for a minute; the menu doesn't.
+        #expect(detector.state == .elevated)
+        #expect(detector.status == .calm)
+    }
+
+    @Test func oneBurstDoesNotRaiseTheStatus() {
+        var detector = ThrashingDetector()
+        _ = feed(&detector, from: 0, seconds: 30, pressure: .normal, swap: 0)
+        // One 5-second burst at 50 MB/s averages to under 20 MB/s over three samples.
+        detector.ingest(MemorySample(time: 30, pressure: .normal, swapInRate: 50 * MB, swapOutRate: 0))
+        #expect(detector.status == .calm)
+    }
+
     @Test func thresholdsAreSettings() {
         var thresholds = ThrashingThresholds()
         thresholds.swapRate = 100 * MB
