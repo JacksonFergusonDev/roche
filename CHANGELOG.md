@@ -22,6 +22,8 @@ What changed in each release of Roche, for people using it. Add entries under Un
 - Roche keeps itself light: it pauses folder measuring when it's using too much CPU, on low battery, in Low Power Mode or when your Mac is hot, and stops adding to its history when less than 1 GB is free.
 - After a restart, Roche catches up on which folders are growing much sooner, because it remembers how long each folder takes to measure.
 - Roche no longer sends a "still swapping heavily" reminder after the app causing it has quit and things are calming down.
+- The menu and menu bar icon show memory recovering within seconds of swapping easing, and say "Memory is fine" as soon as it is, instead of minutes later. Notifications still wait for things to settle.
+- App memory in the menu updates as soon as an app quits or you open the menu, instead of at the next scheduled check.
 - Heavy swapping no longer sets off a "your disk will be full" warning. Swap files take disk space while memory is short and give it back afterwards, so Roche leaves them out of the forecast.
 - `rochectl size` gives up and names the folder if it gets stuck in one for 30 seconds.
 - `rochectl disk --window 3h` summarizes free space, the forecast and folder growth. `rochectl size <path>` measures a folder and can compare with `du`.

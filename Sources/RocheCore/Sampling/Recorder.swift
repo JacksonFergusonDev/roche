@@ -7,6 +7,8 @@ public struct SamplingSchedule: Sendable, Equatable {
     public var appInterval: TimeInterval = 60
     public var appIntervalUnderPressure: TimeInterval = 10
     public var diskInterval: TimeInterval = 60
+    /// The shortest gap between an on-demand app sample (an app quit, the menu opened) and the previous one.
+    public var minimumAppRefresh: TimeInterval = 3
 
     public init() {}
 

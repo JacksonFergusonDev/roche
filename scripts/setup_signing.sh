@@ -7,8 +7,19 @@
 set -euo pipefail
 
 name="Roche Local Signing"
+keychain="$HOME/Library/Keychains/login.keychain-db"
+
+# Lets codesign use the key without asking on every build. macOS checks the key's partition list as well as its
+# access list, and an imported key's list doesn't include codesign. Asks once for your login password.
+allow_codesign() {
+    echo "Letting codesign use the key without asking. Enter your login password if asked."
+    security set-key-partition-list -S apple-tool:,apple:,codesign: -s -D "$name" -t private "$keychain" >/dev/null
+    echo "Done. Builds no longer ask to use the key."
+}
+
 if security find-identity -p codesigning | grep -q "\"$name\""; then
-    echo "\"$name\" already exists. Nothing to do."
+    echo "\"$name\" already exists."
+    allow_codesign
     exit 0
 fi
 
@@ -33,9 +44,8 @@ password=$(/usr/bin/openssl rand -hex 16)
     -config "$work/cert.cnf" 2>/dev/null
 /usr/bin/openssl pkcs12 -export -inkey "$work/key.pem" -in "$work/cert.pem" -out "$work/identity.p12" \
     -passout "pass:$password"
-security import "$work/identity.p12" -k "$HOME/Library/Keychains/login.keychain-db" -P "$password" \
-    -T /usr/bin/codesign >/dev/null
+security import "$work/identity.p12" -k "$keychain" -P "$password" -T /usr/bin/codesign >/dev/null
 
 echo "Created \"$name\" in your login keychain."
-echo "The first build that uses it may ask to let codesign use the key; choose Always Allow."
+allow_codesign
 echo "To remove it later, delete \"$name\" in Keychain Access."
