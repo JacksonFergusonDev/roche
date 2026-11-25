@@ -134,14 +134,42 @@ public struct ThrashingDetector: Sendable {
     /// How far back `status` looks: three samples at the normal 5-second cadence, enough to smooth one burst.
     public static let statusWindow: TimeInterval = 15
 
+    /// Swap traffic over the last `statusWindow`, bytes per second. `status` uses it, and the menu shows it next to
+    /// the status so the two always agree.
+    public var recentSwapRate: Double {
+        guard let last = window.last else { return 0 }
+        let recent = window.filter { $0.time > last.time - Self.statusWindow }
+        return recent.map(\.swapRate).reduce(0, +) / Double(recent.count)
+    }
+
+    /// The pressure in the latest sample, which `status` uses.
+    public var latestPressure: PressureLevel { window.last?.pressure ?? .normal }
+
     /// The live view of memory, without the exit and calm holds that keep notifications from flapping.
     public var status: MemoryStatus {
-        guard let last = window.last else { return state == .thrashing ? .thrashing : .calm }
-        let recent = window.filter { $0.time > last.time - Self.statusWindow }
-        let rate = recent.map(\.swapRate).reduce(0, +) / Double(recent.count)
-        let heavy = last.pressure == .critical || rate >= thresholds.swapRate
+        guard !window.isEmpty else { return state == .thrashing ? .thrashing : .calm }
+        let rate = recentSwapRate
+        let heavy = latestPressure == .critical || rate >= thresholds.swapRate
         if state == .thrashing { return heavy ? .thrashing : .recovering }
-        let raised = last.pressure >= .warning || rate >= thresholds.swapRate * thresholds.exitFraction
+        let raised = latestPressure >= .warning || rate >= thresholds.swapRate * thresholds.exitFraction
         return raised ? .elevated : .calm
+    }
+}
+
+extension MemoryStatus {
+    /// The one line that describes memory, for the menu headline and the menu bar icon. `pressure` must be the
+    /// reading `status` came from, so the line never contradicts the pressure shown beside it.
+    public func headline(pressure: PressureLevel) -> String {
+        switch self {
+        case .thrashing: "Swapping heavily"
+        case .recovering: "Recovering from heavy swapping"
+        case .elevated:
+            switch pressure {
+            case .critical: "Memory pressure is critical"
+            case .warning: "Memory pressure is up"
+            case .normal: "Swap traffic is up"
+            }
+        case .calm: "Memory is fine"
+        }
     }
 }

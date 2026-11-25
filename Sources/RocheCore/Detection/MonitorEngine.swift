@@ -108,6 +108,8 @@ public struct MonitorEngine: Sendable {
     }
 
     public mutating func ingest(_ sample: MemorySample) -> [Alert] {
+        // The detector drops out-of-order samples; drop them here too so `latestMemory` is the sample it last used.
+        if let latest = latestMemory, sample.time <= latest.time { return [] }
         latestMemory = sample
         swapUsed = sample.swapUsedBytes
         if case .ended = thrashing.ingest(sample) { thrashingNotice = nil }
@@ -205,6 +207,12 @@ public struct MonitorEngine: Sendable {
             topAppQuittable: apps.first.map { isQuittable($0.group) } ?? false,
             isReminder: reminder
         )
+    }
+
+    /// The disk alert reasons that hold for the latest forecast, strongest first, without the detector's 30-minute
+    /// clear hold. The menu shows these so its status agrees with the free space and forecast beside it.
+    public var currentDiskReasons: [DiskAlertReason] {
+        latestForecast.map { disk.reasons(for: $0) } ?? []
     }
 
     /// The alert that would describe the disk right now, if there is a forecast.

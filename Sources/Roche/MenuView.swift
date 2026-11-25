@@ -139,24 +139,15 @@ struct MemoryHeadline: View {
     var snapshot: MonitorSnapshot
 
     var body: some View {
-        let memory = snapshot.memory
         HStack {
             Circle().fill(color).frame(width: 8, height: 8)
             Text(headline)
             Spacer()
-            Text("swap \(Format.rate(memory?.swapRate ?? 0))").monospacedDigit().foregroundStyle(.secondary)
+            Text("swap \(Format.rate(snapshot.recentSwapRate))").monospacedDigit().foregroundStyle(.secondary)
         }
     }
 
-    private var headline: String {
-        switch snapshot.memoryStatus {
-        case .thrashing: "Swapping heavily"
-        case .recovering: "Recovering from heavy swapping"
-        case .elevated:
-            snapshot.memory?.pressure == .critical ? "Memory pressure is critical" : "Memory pressure is up"
-        case .calm: "Memory is fine"
-        }
-    }
+    private var headline: String { snapshot.memoryHeadline }
 
     private var color: Color {
         switch snapshot.memoryStatus {
@@ -172,7 +163,7 @@ struct DiskHeadline: View {
 
     var body: some View {
         HStack {
-            Circle().fill(snapshot.diskState == .alert ? Color.red : .green).frame(width: 8, height: 8)
+            Circle().fill(snapshot.diskReasons.isEmpty ? Color.green : .red).frame(width: 8, height: 8)
             if let disk = snapshot.disk {
                 Text("\(Format.disk(disk.availableBytes)) free")
             } else {
@@ -264,8 +255,9 @@ struct MemorySection: View {
             if let memory = snapshot.memory {
                 Row(label: "Pressure", value: memory.pressure.description.capitalized)
                 Row(
-                    label: "Swap in / out",
+                    label: "Swap in / out, last 5 s",
                     value: "\(Format.rate(memory.swapInRate)) / \(Format.rate(memory.swapOutRate))")
+                Row(label: "Swap, last 15 s", value: Format.rate(snapshot.recentSwapRate))
                 Row(label: "Swap, 45 s average", value: Format.rate(snapshot.swapWindowRate))
                 Row(label: "Compressed memory", value: Format.memory(memory.compressorBytes))
                 Row(label: "Swap file in use", value: Format.memory(memory.swapUsedBytes))

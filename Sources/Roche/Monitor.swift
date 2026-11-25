@@ -6,13 +6,19 @@ import os
 struct MonitorSnapshot: Sendable {
     var memory: MemorySample?
     var thrashingState: ThrashingState = .calm
+    /// The menu's memory status, its headline, and the pressure and swap rate it came from. Every place that shows
+    /// one of these reads it from here, so they change together.
     var memoryStatus: MemoryStatus = .calm
+    var memoryHeadline = MemoryStatus.calm.headline(pressure: .normal)
+    var recentSwapRate: Double = 0
     var swapWindowRate: Double = 0
     var apps: [AlertApp] = []
     var disk: DiskSample?
     var forecast: DiskForecast?
     var diskState: DiskState = .ok
     var diskReason: DiskAlertReason?
+    /// The disk reasons that hold right now, for the menu's disk status.
+    var diskReasons: [DiskAlertReason] = []
     var growth: GrowthReport?
     var snapshotCount: Int?
     var recentAlerts: [StoredAlert] = []
@@ -20,7 +26,7 @@ struct MonitorSnapshot: Sendable {
     var freeHistory: [DiskSample] = []
     var storageError: String?
 
-    var isAlerting: Bool { memoryStatus == .thrashing || diskState == .alert }
+    var isAlerting: Bool { memoryStatus == .thrashing || !diskReasons.isEmpty }
 }
 
 /// Owns the samplers, the database and the engine, and runs them on timers off the main actor.
@@ -298,12 +304,15 @@ actor Monitor {
             memory: engine.latestMemory,
             thrashingState: engine.thrashing.state,
             memoryStatus: engine.thrashing.status,
+            memoryHeadline: engine.thrashing.status.headline(pressure: engine.thrashing.latestPressure),
+            recentSwapRate: engine.thrashing.recentSwapRate,
             swapWindowRate: engine.thrashing.averageSwapRate,
             apps: (engine.latestApps?.groups ?? []).prefix(5).map { AlertApp(group: $0, growth: growth[$0.key]) },
             disk: engine.latestDisk,
             forecast: engine.latestForecast,
             diskState: engine.disk.state,
             diskReason: engine.disk.reason,
+            diskReasons: engine.currentDiskReasons,
             growth: report,
             snapshotCount: engine.snapshotCount,
             recentAlerts: recentAlerts,

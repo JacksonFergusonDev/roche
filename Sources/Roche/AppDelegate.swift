@@ -153,14 +153,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     private func updateIcon(_ snapshot: MonitorSnapshot) {
-        let (symbol, description): (String, String) =
-            if snapshot.isAlerting {
-                ("gauge.with.dots.needle.100percent", "Roche: needs attention")
-            } else if snapshot.memoryStatus == .elevated || snapshot.memoryStatus == .recovering {
-                ("gauge.with.dots.needle.67percent", "Roche: memory pressure is up")
-            } else {
-                ("gauge.with.dots.needle.33percent", "Roche: all clear")
-            }
+        let symbol: String
+        let description: String
+        if snapshot.isAlerting {
+            symbol = "gauge.with.dots.needle.100percent"
+            // Name the memory status when it's the cause, in the same words as the menu headline.
+            description =
+                snapshot.memoryStatus == .thrashing ? "Roche: \(snapshot.memoryHeadline)" : "Roche: needs attention"
+        } else if snapshot.memoryStatus == .elevated || snapshot.memoryStatus == .recovering {
+            symbol = "gauge.with.dots.needle.67percent"
+            description = "Roche: \(snapshot.memoryHeadline)"
+        } else {
+            symbol = "gauge.with.dots.needle.33percent"
+            description = "Roche: all clear"
+        }
         guard statusItem?.button?.toolTip != description else { return }
         let image = NSImage(systemSymbolName: symbol, accessibilityDescription: description)
         image?.isTemplate = true
