@@ -211,4 +211,22 @@ import Testing
         #expect(MonitorEngine.swapUsed(at: -5, in: memory) == 0)
         #expect(MonitorEngine.swapUsed(at: 90, in: memory) == UInt64(0.5 * GB))
     }
+
+    @Test func currentDiskReasonsClearAtOnceWhileTheAlertHolds() {
+        var engine = MonitorEngine()
+        _ = run(&engine, minutes: 15, free: { 60 * GB - 2 * GB * Double($0) }) { _ in 0 }
+        #expect(engine.disk.state == .alert)
+        #expect(!engine.currentDiskReasons.isEmpty)
+        // Space comes back: the detector holds the alert for 30 minutes, the live reasons don't.
+        let refilled = (15..<20).flatMap { minute -> [Alert] in
+            let bytes = UInt64(200 * GB)
+            return engine.ingest(
+                DiskSample(
+                    time: Double(minute * 60), availableBytes: bytes, importantAvailableBytes: bytes,
+                    totalBytes: UInt64(500 * GB)))
+        }
+        #expect(refilled.isEmpty)
+        #expect(engine.disk.state == .alert)
+        #expect(engine.currentDiskReasons.isEmpty)
+    }
 }

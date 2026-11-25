@@ -114,6 +114,33 @@ import Testing
         #expect(detector.status == .calm)
     }
 
+    @Test func swapUpAtNormalPressureDoesNotSayPressureIsUp() {
+        var detector = ThrashingDetector()
+        _ = feed(&detector, from: 0, seconds: 30, pressure: .normal, swap: 30 * MB)
+        #expect(detector.status == .elevated)
+        #expect(detector.latestPressure == .normal)
+        #expect(detector.status.headline(pressure: detector.latestPressure) == "Swap traffic is up")
+    }
+
+    @Test func headlinesNeverContradictPressure() {
+        let statuses: [MemoryStatus] = [.calm, .elevated, .recovering, .thrashing]
+        for status in statuses {
+            #expect(!status.headline(pressure: .normal).contains("pressure"))
+            #expect(!status.headline(pressure: .warning).contains("critical"))
+        }
+        #expect(MemoryStatus.elevated.headline(pressure: .critical) == "Memory pressure is critical")
+    }
+
+    @Test func statusFollowsTheSwapRateItReports() {
+        var detector = ThrashingDetector()
+        _ = feed(&detector, from: 0, seconds: 30, pressure: .normal, swap: 0)
+        for rate in [0.0, 10, 19, 21, 50] {
+            _ = feed(&detector, from: 30 + Int(rate) * 100, seconds: 15, pressure: .normal, swap: rate * MB)
+            let raised = detector.recentSwapRate >= 20 * MB
+            #expect(detector.status == (raised ? .elevated : .calm))
+        }
+    }
+
     @Test func thresholdsAreSettings() {
         var thresholds = ThrashingThresholds()
         thresholds.swapRate = 100 * MB

@@ -23,6 +23,7 @@ What changed in each release of Roche, for people using it. Add entries under Un
 - After a restart, Roche catches up on which folders are growing much sooner, because it remembers how long each folder takes to measure.
 - Roche no longer sends a "still swapping heavily" reminder after the app causing it has quit and things are calming down.
 - The menu and menu bar icon show memory recovering within seconds of swapping easing, and say "Memory is fine" as soon as it is, instead of minutes later. Notifications still wait for things to settle.
+- The menu's memory and disk status always agree with the readings shown below them. Moderate swapping at normal pressure now says "Swap traffic is up" instead of "Memory pressure is up", and the disk status turns green as soon as free space recovers.
 - App memory in the menu updates as soon as an app quits or you open the menu, instead of at the next scheduled check.
 - Heavy swapping no longer sets off a "your disk will be full" warning. Swap files take disk space while memory is short and give it back afterwards, so Roche leaves them out of the forecast.
 - `rochectl size` gives up and names the folder if it gets stuck in one for 30 seconds.

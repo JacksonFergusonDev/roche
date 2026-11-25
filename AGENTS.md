@@ -44,6 +44,7 @@ Roche is a macOS menu bar agent that warns about swap thrashing and a disk that 
 - `swift format` (configured in `.swift-format`) owns formatting. Don't hand-format against it.
 - Tests use Swift Testing. Tests that write files use a temporary directory and never touch `~/Library/Application Support/Roche`.
 - Roche must stay cheap. Don't add polling faster than SPEC.md specifies, never walk directories with `FileManager.enumerator` in sampling paths, and do disk I/O off the main actor.
+- When the app shows a value in more than one place (memory pressure, swap rate, free space, a status and the reading it comes from), every place reads it from the same snapshot field, computed once per refresh, so they change together and never disagree. A summary such as a headline or icon must be derived from the values shown beside it, not from a separate or delayed state.
 - Never delete user files, force-quit apps or change system settings from code. Destructive fixes are suggestions the user carries out, except the graceful quit button the user clicks.
 
 ## Writing conventions
