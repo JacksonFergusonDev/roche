@@ -127,6 +127,14 @@ Notes:
 - Reading some folders requires Full Disk Access. When sizing fails with `EPERM`, record the bucket as unreadable, say so in details, and show a one-time hint with a button that opens System Settings › Privacy & Security › Full Disk Access (`x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles`). Do not request it at first launch.
 - APFS clones and hard links make allocated sizes overcount. Accept this for v1 and note it in details.
 
+### Cache and tool storage
+
+Show recently measured known caches and container storage by allocated size in Disk details and `rochectl disk`, including quiet folders. Include growth when there are two comparable measurements in the selected window. Show that allocated size is an estimate of space in use. Cleanup tools may only reclaim part of it.
+
+Watch OrbStack's group container hourly, as with Docker Desktop. Keep their storage separate and use the named Docker context and builder for cleanup suggestions. Offer an inspection command and a command that prunes only older unused build cache. Leave images, volumes, containers and VM disks to the user.
+
+Use FSEvents to discover active Cargo `target` directories under the home folder when they have a cache tag and a neighboring Cargo manifest. The watchlist can measure quiet worktrees on request. Offer copyable, scoped commands to preview and clean build output, and use package managers' own cache maintenance for uv, Homebrew, npm, pnpm and prek. Roche never runs cleanup commands.
+
 ### Disk notification
 
 - Title: "Your disk will be full in about 40 minutes" or "Your disk is almost full (6.2 GB left)".

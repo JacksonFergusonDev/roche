@@ -43,6 +43,7 @@ actor Attributor {
     func start(settings: RocheSettings) async {
         brewCache = Watchlist.resolveBrewCache()
         apply(settings)
+        await monitor.setCacheCatalog(CacheCatalog(access: access, brewCache: brewCache))
         // Drop buckets recorded before their folders were ignored (cloud storage, other volumes).
         let watched = Set(watchlist)
         func kept(_ path: String) -> Bool { watched.contains(path) || !bucketing.isIgnored(path) }
@@ -92,13 +93,21 @@ actor Attributor {
             access.wouldPrompt(path) ? [] : Watchlist.subdirectories(path)
         }
         tracker.setWatchlist(watchlist)
-        tracker.alwaysHourly = watchlist.filter { $0.hasSuffix("/Library/Containers/com.docker.docker") }
+        tracker.alwaysHourly = watchlist.filter { CacheCatalog.isContainerStorage($0, home: access.home) }
     }
 
     private func receive(_ batch: FileEventBatch) {
         var counts: [String: Int] = [:]
+        let catalog = CacheCatalog(access: access)
+        var cargoTargets: [String: Bool] = [:]
         for path in batch.paths {
-            if let bucket = bucketing.bucket(for: path) { counts[bucket, default: 0] += 1 }
+            let bucket = bucketing.bucket(for: path) { target in
+                if let known = cargoTargets[target] { return known }
+                let known = catalog.isCargoTarget(target)
+                cargoTargets[target] = known
+                return known
+            }
+            if let bucket { counts[bucket, default: 0] += 1 }
         }
         if batch.mustRescan {
             // Events were dropped; treat every watchlist folder as changed.
@@ -119,6 +128,7 @@ actor Attributor {
             access = latest
             log.info("Full Disk Access \(latest.fullDiskAccess ? "granted" : "not granted")")
             apply(settings)
+            await monitor.setCacheCatalog(CacheCatalog(access: access, brewCache: brewCache))
         }
         let hour = (now / 3600).rounded(.down) * 3600
         let events = tracker.takePendingEvents().map { BucketEventCount(hour: hour, path: $0.key, events: $0.value) }

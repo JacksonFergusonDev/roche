@@ -225,10 +225,10 @@ import Testing
 }
 
 @Suite struct CleanupHintTests {
-    @Test func knownCachesHaveCommands() {
+    @Test func generalCleanupHintsUseTheCacheCatalogForToolStorage() {
         #expect(
             CleanupHints.command(for: "/Users/x/Library/Developer/CoreSimulator") == "xcrun simctl delete unavailable")
-        #expect(CleanupHints.command(for: "/Users/x/Library/Caches/Homebrew/") == "brew cleanup --prune=all")
+        #expect(CleanupHints.command(for: "/Users/x/Library/Caches/Homebrew/") == nil)
         #expect(CleanupHints.command(for: "/Users/x/Downloads") == nil)
     }
 }

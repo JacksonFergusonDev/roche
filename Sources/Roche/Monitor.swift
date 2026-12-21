@@ -20,6 +20,7 @@ struct MonitorSnapshot: Sendable {
     /// The disk reasons that hold right now, for the menu's disk status.
     var diskReasons: [DiskAlertReason] = []
     var growth: GrowthReport?
+    var caches: [CacheUsage] = []
     var snapshotCount: Int?
     var recentAlerts: [StoredAlert] = []
     var snoozedUntil: TimeInterval?
@@ -52,7 +53,8 @@ actor Monitor {
     private var storageError: String?
     private var recentAlerts: [StoredAlert] = []
     /// The menu's 3-hour growth report, rebuilt when new folder sizes arrive or a minute has passed.
-    private var cachedGrowth: (time: TimeInterval, report: GrowthReport)?
+    private var cachedGrowth: (time: TimeInterval, report: GrowthReport, caches: [CacheUsage])?
+    private var cacheCatalog = CacheCatalog(access: FolderAccess(fullDiskAccess: false))
     /// Whether history writes are paused because the disk is nearly full; see `flush`.
     private var historyPaused = false
     /// Below this much free space Roche stops adding to its history, so it never takes the last of your disk.
@@ -216,6 +218,11 @@ actor Monitor {
         }
     }
 
+    func setCacheCatalog(_ catalog: CacheCatalog) {
+        cacheCatalog = catalog
+        cachedGrowth = nil
+    }
+
     /// Bucket sizes and snapshot counts arrive from the attribution side.
     func record(bucketSizes: [BucketSize], events: [BucketEventCount], snapshots: SnapshotCount?) async {
         engine.ingest(bucketSizes)
@@ -321,11 +328,14 @@ actor Monitor {
     func snapshot() -> MonitorSnapshot {
         let now = Date().timeIntervalSince1970
         let report: GrowthReport
+        let caches: [CacheUsage]
         if let cachedGrowth, now - cachedGrowth.time < 60 {
             report = cachedGrowth.report
+            caches = cachedGrowth.caches
         } else {
             report = engine.growthReport(window: 3 * 3600, now: now)
-            cachedGrowth = (now, report)
+            caches = engine.cacheUsage(window: 3 * 3600, now: now, catalog: cacheCatalog)
+            cachedGrowth = (now, report, caches)
         }
         let growth = engine.appGrowth()
         return MonitorSnapshot(
@@ -342,6 +352,7 @@ actor Monitor {
             diskReason: engine.disk.reason,
             diskReasons: engine.currentDiskReasons,
             growth: report,
+            caches: caches,
             snapshotCount: engine.snapshotCount,
             recentAlerts: recentAlerts,
             snoozedUntil: engine.snoozedUntil.values.max().flatMap { $0 > now ? $0 : nil },

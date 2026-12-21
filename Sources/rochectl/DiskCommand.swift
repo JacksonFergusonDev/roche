@@ -21,6 +21,7 @@ struct Disk: AsyncParsableCommand {
         var latest: DiskSample?
         var forecast: DiskForecast?
         var growth: GrowthReport
+        var caches: [CacheUsage]
         var snapshotCount: Int?
         var bucketsTracked: Int
     }
@@ -29,11 +30,14 @@ struct Disk: AsyncParsableCommand {
         guard let seconds = DurationParser.seconds(window), seconds > 0 else {
             throw ValidationError("Can't read \(window). Use forms like 1h, 3h or 24h.")
         }
+        guard top >= 0 else { throw ValidationError("--top must be zero or greater.") }
         guard let store = try database.openExisting() else { return }
         let now = Date().timeIntervalSince1970
         let disk = try await store.diskSamples(since: now - max(seconds, 3600))
         let inWindow = disk.filter { $0.time >= now - seconds }
-        let sizes = try await store.bucketSizes(since: now - seconds)
+        let sizes = try await store.bucketSizes(since: now - max(seconds, CacheUsage.maximumSampleAge))
+        let catalog = CacheCatalog(access: FolderAccess.current(), brewCache: Watchlist.resolveBrewCache())
+        let caches = CacheUsage.report(sizes: sizes, window: seconds, now: now, catalog: catalog)
         var growth = GrowthReport.compute(window: seconds, now: now, sizes: sizes, disk: disk)
         growth.buckets = Array(growth.buckets.prefix(top))
         let payload = Payload(
@@ -45,25 +49,27 @@ struct Disk: AsyncParsableCommand {
             latest: inWindow.last,
             forecast: DiskForecaster().forecast(disk, now: now),
             growth: growth,
+            caches: caches,
             snapshotCount: try await store.latestSnapshotCount()?.count,
             bucketsTracked: Set(try await store.latestBucketSizes().map(\.path)).count
         )
         if output.json { return try Output.json(payload) }
 
-        guard let latest = payload.latest else {
-            print("No disk samples in the last \(window).")
-            return
-        }
-        print(
-            "Free now \(Format.disk(latest.availableBytes)) of \(Format.disk(latest.totalBytes)) (\(Format.disk(latest.importantAvailableBytes)) including purgeable)."
-        )
-        if let start = payload.startAvailableBytes, let low = payload.minAvailableBytes {
+        if let latest = payload.latest {
             print(
-                "Over the last \(window): started at \(Format.disk(start)), lowest \(Format.disk(low)), change \(Format.diskChange(Int64(latest.availableBytes) - Int64(start)))."
+                "Free now \(Format.disk(latest.availableBytes)) of \(Format.disk(latest.totalBytes)) (\(Format.disk(latest.importantAvailableBytes)) including purgeable)."
             )
+            if let start = payload.startAvailableBytes, let low = payload.minAvailableBytes {
+                print(
+                    "Over the last \(window): started at \(Format.disk(start)), lowest \(Format.disk(low)), change \(Format.diskChange(Int64(latest.availableBytes) - Int64(start)))."
+                )
+            }
+            if let forecast = payload.forecast { print("Forecast: \(Describe.forecast(forecast)).") }
+            if let snapshots = payload.snapshotCount { print("Local snapshots: \(snapshots).") }
+
+        } else {
+            print("No disk samples in the last \(window).")
         }
-        if let forecast = payload.forecast { print("Forecast: \(Describe.forecast(forecast)).") }
-        if let snapshots = payload.snapshotCount { print("Local snapshots: \(snapshots).") }
 
         print("\nFolders by growth over the last \(window) (\(payload.bucketsTracked) tracked):")
         if growth.buckets.isEmpty {
@@ -88,6 +94,20 @@ struct Disk: AsyncParsableCommand {
             print(
                 "Some folders need Full Disk Access to size fully: \(growth.unreadable.map { BucketNaming.abbreviate($0) }.joined(separator: ", "))."
             )
+        }
+        if !caches.isEmpty {
+            print("\nCaches and tool storage by allocated size")
+            for cache in caches {
+                let size = cache.size
+                let qualifier = size.status == .ok ? "" : "at least "
+                let change = cache.change.map { " (\(Format.diskChange($0)) over \(window))" } ?? ""
+                print(
+                    "  \(cache.guidance.name) · \(BucketNaming.abbreviate(size.path)) · \(qualifier)\(Format.disk(size.bytes))\(change)"
+                )
+                print("    \(cache.guidance.details)")
+                if let preview = cache.guidance.preview { print("    Review: \(preview)") }
+                if let cleanup = cache.guidance.cleanup { print("    Clean: \(cleanup)") }
+            }
         }
         print("Sizes are allocated space; APFS clones and hard links can make them overcount.")
     }

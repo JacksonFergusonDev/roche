@@ -15,7 +15,7 @@ public struct RocheSettings: Codable, Sendable, Equatable {
 
     public static let fallbackActivityMonitorBundleID = "com.apple.ActivityMonitor"
 
-    public static let defaultWatchlist = [
+    static let previousDefaultWatchlist = [
         "~/Library/Caches",
         "~/Library/Developer/Xcode/DerivedData",
         "~/Library/Developer/CoreSimulator",
@@ -32,6 +32,15 @@ public struct RocheSettings: Codable, Sendable, Equatable {
         "~/Library/Caches/uv",
     ]
 
+    public static let defaultWatchlist =
+        previousDefaultWatchlist + [
+            CacheCatalog.orbStack,
+            "~/.cache/uv",
+            "~/.cache/prek",
+            "~/Library/pnpm/store",
+            "~/Library/Caches/ms-playwright",
+        ]
+
     /// Decodes settings, filling any field missing from older saved settings with its default.
     public static func decode(_ data: Data) -> RocheSettings {
         ((try? JSONDecoder().decode(RocheSettings.self, from: data)) ?? RocheSettings()).sanitized()
@@ -43,6 +52,7 @@ public struct RocheSettings: Codable, Sendable, Equatable {
         thrashing = (try? container.decode(ThrashingThresholds.self, forKey: .thrashing)) ?? defaults.thrashing
         disk = (try? container.decode(DiskThresholds.self, forKey: .disk)) ?? defaults.disk
         watchlist = (try? container.decode([String].self, forKey: .watchlist)) ?? defaults.watchlist
+        if watchlist == Self.previousDefaultWatchlist { watchlist = Self.defaultWatchlist }
         activityMonitorBundleID =
             (try? container.decode(String.self, forKey: .activityMonitorBundleID)) ?? defaults.activityMonitorBundleID
         snoozeDuration = (try? container.decode(TimeInterval.self, forKey: .snoozeDuration)) ?? defaults.snoozeDuration
