@@ -94,6 +94,9 @@ actor Attributor {
             access.wouldPrompt(path) ? [] : Watchlist.subdirectories(path)
         }
         tracker.setWatchlist(watchlist)
+        let catalog = CacheCatalog(access: access, brewCache: brewCache)
+        tracker.priorityWatchlist = Set(
+            watchlist.filter { catalog.guidance(for: $0, includeCargoTargets: false) != nil })
         tracker.alwaysHourly = watchlist.filter { CacheCatalog.isContainerStorage($0, home: access.home) }
     }
 
