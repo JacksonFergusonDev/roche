@@ -46,6 +46,7 @@ actor Monitor {
     private var pending = SampleBatch()
     private var lastFlush: TimeInterval = 0
     private var persistedStates: [String: String] = [:]
+    private var persistedCriticalDiskMemory: MonitorEngine.CriticalDiskMemory?
     private var timers: [DispatchSourceTimer] = []
     private var pressureSource: DispatchSourceMemoryPressure?
     private var storageError: String?
@@ -58,13 +59,13 @@ actor Monitor {
     private let historyFloor: UInt64 = 1_000_000_000
 
     private let onSnapshot: @Sendable (MonitorSnapshot) async -> Void
-    private let onAlert: @Sendable (Alert) async -> Void
+    private let onAlert: @Sendable (Alert) async -> Bool
     private let heartbeat: Heartbeat
 
     init(
         settings: RocheSettings, heartbeat: Heartbeat, isQuittable: @escaping @Sendable (AppGroup) -> Bool,
         onSnapshot: @escaping @Sendable (MonitorSnapshot) async -> Void,
-        onAlert: @escaping @Sendable (Alert) async -> Void
+        onAlert: @escaping @Sendable (Alert) async -> Bool
     ) {
         var engine = MonitorEngine(settings: settings)
         engine.isQuittable = isQuittable
@@ -136,6 +137,12 @@ actor Monitor {
             {
                 engine.restore(memory, now: now)
             }
+            if let json = try await store.state("disk.criticalNotice"),
+                let memory = try? JSONDecoder().decode(MonitorEngine.CriticalDiskMemory.self, from: Data(json.utf8))
+            {
+                persistedCriticalDiskMemory = memory
+                engine.restoreCriticalDisk(memory, now: now)
+            }
             if let snooze = try await store.state("snooze.until").flatMap(Double.init), snooze > now {
                 engine.snoozeAll(until: snooze)
             }
@@ -200,6 +207,7 @@ actor Monitor {
             lastDiskSample = sample.time
             pending.disk.append(sample)
             await handle(engine.ingest(sample))
+            await persistCriticalDiskNotice()
             await flush(force: false)
             await pruneIfDue(now: sample.time)
             await publish()
@@ -220,8 +228,28 @@ actor Monitor {
 
     private func handle(_ alerts: [Alert]) async {
         for alert in alerts {
-            await onAlert(alert)
+            let accepted = await onAlert(alert)
+            engine.completeNotification(for: alert, accepted: accepted)
+            if case .disk(let disk) = alert, disk.retryingNotification == true { continue }
             await save(alert)
+        }
+    }
+
+    private func persistCriticalDiskNotice() async {
+        guard let store else { return }
+        let previous = persistedCriticalDiskMemory
+        let memory = engine.criticalDiskMemory
+        guard memory != previous else { return }
+        persistedCriticalDiskMemory = memory
+        do {
+            let value =
+                try memory.map {
+                    String(decoding: try JSONEncoder().encode($0), as: UTF8.self)
+                } ?? ""
+            try await store.setState("disk.criticalNotice", value)
+        } catch {
+            if persistedCriticalDiskMemory == memory { persistedCriticalDiskMemory = previous }
+            log.error("saving critical disk notice failed: \(error)")
         }
     }
 

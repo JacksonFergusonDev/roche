@@ -32,7 +32,8 @@ public struct MonitorEngine: Sendable {
     private var swapUsed: UInt64 = 0
     private var bucketHistory: [BucketSize] = []
     private var thrashingNotice: (time: TimeInterval, topKey: String?)?
-    private var diskNotice: (time: TimeInterval, reason: DiskAlertReason, timeToFull: TimeInterval?, available: UInt64)?
+    private var diskNotice: DiskMemory?
+    private var criticalDisk = CriticalDiskNotice()
 
     public init(settings: RocheSettings = RocheSettings()) {
         self.settings = settings
@@ -55,17 +56,28 @@ public struct MonitorEngine: Sendable {
         public var available: UInt64
     }
 
-    public var diskMemory: DiskMemory? {
-        diskNotice.map {
-            DiskMemory(time: $0.time, reason: $0.reason, timeToFull: $0.timeToFull, available: $0.available)
-        }
+    public struct CriticalDiskMemory: Codable, Sendable, Equatable {
+        public var attemptedAt: TimeInterval
+        public var accepted: Bool
     }
+
+    public var diskMemory: DiskMemory? { diskNotice }
+    public var criticalDiskMemory: CriticalDiskMemory? { criticalDisk.memory }
 
     /// Restores disk notification memory saved before a restart, if it is recent enough to still apply.
     public mutating func restore(_ memory: DiskMemory, now: TimeInterval, maximumAge: TimeInterval = 86_400) {
         guard now - memory.time < maximumAge else { return }
-        diskNotice = (memory.time, memory.reason, memory.timeToFull, memory.available)
+        diskNotice = memory
         disk.restore(reason: memory.reason)
+    }
+
+    public mutating func restoreCriticalDisk(_ memory: CriticalDiskMemory, now: TimeInterval) {
+        criticalDisk.restore(memory, now: now)
+    }
+
+    public mutating func completeNotification(for alert: Alert, accepted: Bool) {
+        guard case .disk(let diskAlert) = alert, diskAlert.reason == .critical else { return }
+        criticalDisk.complete(at: diskAlert.time, accepted: accepted)
     }
 
     // MARK: Inputs
@@ -132,7 +144,8 @@ public struct MonitorEngine: Sendable {
         guard let forecast = diskForecast(now: sample.time) else { return [] }
         latestForecast = forecast
         if case .cleared = disk.ingest(forecast) { diskNotice = nil }
-        return diskAlerts(forecast: forecast, now: sample.time)
+        criticalDisk.observeRecovery(sample, thresholds: settings.disk)
+        return diskAlerts(forecast: forecast)
     }
 
     public mutating func ingest(_ sizes: [BucketSize]) {
@@ -212,7 +225,14 @@ public struct MonitorEngine: Sendable {
     /// The disk alert reasons that hold for the latest forecast, strongest first, without the detector's 30-minute
     /// clear hold. The menu shows these so its status agrees with the free space and forecast beside it.
     public var currentDiskReasons: [DiskAlertReason] {
-        latestForecast.map { disk.reasons(for: $0) } ?? []
+        guard let forecast = latestForecast else { return [] }
+        let reasons = disk.reasons(for: forecast)
+        return isDiskCritical ? [.critical] + reasons : reasons
+    }
+
+    private var isDiskCritical: Bool {
+        guard let sample = latestDisk else { return false }
+        return settings.disk.isCritical(availableBytes: sample.availableBytes, totalBytes: sample.totalBytes)
     }
 
     /// The alert that would describe the disk right now, if there is a forecast.
@@ -220,7 +240,7 @@ public struct MonitorEngine: Sendable {
         guard let forecast = latestForecast else { return nil }
         return DiskAlert(
             time: now,
-            reason: reason ?? disk.reason ?? .floor,
+            reason: reason ?? currentDiskReasons.first ?? .floor,
             forecast: forecast,
             importantAvailableBytes: latestDisk?.importantAvailableBytes,
             growth: bestGrowthReport(now: now),
@@ -254,8 +274,29 @@ public struct MonitorEngine: Sendable {
         return [.thrashing(currentThrashingAlert(now: now, reminder: reminder))]
     }
 
-    private mutating func diskAlerts(forecast: DiskForecast, now: TimeInterval) -> [Alert] {
-        guard disk.state == .alert, let reason = disk.reason, !isSnoozed(.disk, at: now) else { return [] }
+    private mutating func diskAlerts(forecast: DiskForecast) -> [Alert] {
+        let now = forecast.time
+        guard !isSnoozed(.disk, at: now) else { return [] }
+        let ordinaryNotice = disk.reasons(for: forecast).first.flatMap {
+            nextDiskNotice(reason: $0, forecast: forecast)
+        }
+        if isDiskCritical {
+            guard let retry = criticalDisk.begin(at: now, thresholds: settings.disk),
+                var alert = currentDiskAlert(now: now, reason: .critical)
+            else { return [] }
+            // The critical warning also covers any ordinary warning due on this sample.
+            if let ordinaryNotice { diskNotice = ordinaryNotice }
+            if retry { alert.retryingNotification = true }
+            return [.disk(alert)]
+        }
+        guard let ordinaryNotice, let alert = currentDiskAlert(now: now, reason: ordinaryNotice.reason) else {
+            return []
+        }
+        diskNotice = ordinaryNotice
+        return [.disk(alert)]
+    }
+
+    private func nextDiskNotice(reason: DiskAlertReason, forecast: DiskForecast) -> DiskMemory? {
         if let notice = diskNotice {
             let escalated = reason > notice.reason
             let halved: Bool
@@ -265,11 +306,10 @@ public struct MonitorEngine: Sendable {
             default: halved = false
             }
             let newFloor = reason == .floor && forecast.availableBytes <= notice.available / 2
-            let gapPassed = now - notice.time >= settings.disk.renotifyGap
-            guard escalated || ((halved || newFloor) && gapPassed) else { return [] }
+            let gapPassed = forecast.time - notice.time >= settings.disk.renotifyGap
+            guard escalated || ((halved || newFloor) && gapPassed) else { return nil }
         }
-        diskNotice = (now, reason, forecast.timeToFull, forecast.availableBytes)
-        guard let alert = currentDiskAlert(now: now, reason: reason) else { return [] }
-        return [.disk(alert)]
+        return DiskMemory(
+            time: forecast.time, reason: reason, timeToFull: forecast.timeToFull, available: forecast.availableBytes)
     }
 }

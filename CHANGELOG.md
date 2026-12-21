@@ -12,6 +12,7 @@ What changed in each release of Roche, for people using it. Add entries under Un
 - The menu shows memory pressure and swap traffic, your top apps by memory and how much they grew, free disk space and how fast it's falling, recent alerts, and a snooze button.
 - You get a notification when your Mac starts swapping heavily, naming the apps using the most memory, with buttons to quit the top app, show details or snooze for an hour.
 - You get a notification when your disk is about to fill, saying how long you have left, with buttons to reveal the folder that grew most, show details or snooze.
+- You get a fresh warning when your disk falls to critically low space again after a brief recovery, and a reminder every four hours while it stays that low.
 - Settings let you change every alert threshold, the folders Roche checks hourly, which activity monitor opens, and whether Roche opens at login. A test button sends sample notifications.
 - `rochectl alerts` lists the alerts Roche raised.
 - Roche works out which folders are growing by watching file changes and measuring changed folders, plus a list of usual suspects (caches, Xcode, simulators, Docker, Downloads, Trash) every hour. Disk alerts and the menu name the folders that grew most.

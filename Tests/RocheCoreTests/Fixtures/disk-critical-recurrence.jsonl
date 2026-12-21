@@ -1,0 +1,12 @@
+# A renewed drop to 1 GB after an urgent alert at 117 MB and a recovery to 18 GB.
+{"availableBytes":80000000000,"importantAvailableBytes":80000000000,"kind":"disk","time":1800000000,"totalBytes":995000000000}
+{"availableBytes":40000000000,"importantAvailableBytes":53000000000,"kind":"disk","time":1800000060,"totalBytes":995000000000}
+{"availableBytes":117000000,"importantAvailableBytes":53000000000,"kind":"disk","time":1800000120,"totalBytes":995000000000}
+{"availableBytes":18000000000,"importantAvailableBytes":53000000000,"kind":"disk","time":1800000180,"totalBytes":995000000000}
+{"availableBytes":18000000000,"importantAvailableBytes":53000000000,"kind":"disk","time":1800000240,"totalBytes":995000000000}
+{"availableBytes":18000000000,"importantAvailableBytes":53000000000,"kind":"disk","time":1800000300,"totalBytes":995000000000}
+{"availableBytes":18000000000,"importantAvailableBytes":53000000000,"kind":"disk","time":1800000360,"totalBytes":995000000000}
+{"availableBytes":18000000000,"importantAvailableBytes":53000000000,"kind":"disk","time":1800000420,"totalBytes":995000000000}
+{"availableBytes":18000000000,"importantAvailableBytes":53000000000,"kind":"disk","time":1800000480,"totalBytes":995000000000}
+{"availableBytes":18000000000,"importantAvailableBytes":53000000000,"kind":"disk","time":1800000540,"totalBytes":995000000000}
+{"availableBytes":1000000000,"importantAvailableBytes":53000000000,"kind":"disk","time":1800000600,"totalBytes":995000000000}

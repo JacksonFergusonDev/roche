@@ -22,3 +22,11 @@ Decision: both fits run on free space plus the swap in use at each sample (the l
 Repeat notifications for the same reason (time to full halving, free space halving below the floor) wait at least 5 minutes; escalating to a stronger reason (forecast to floor to urgent) notifies at once. Without the gap, the download fixture sent four notifications in four minutes.
 
 Revisit if real recordings show the step filter hiding genuine bursts, for example a build that writes 2 GB a minute for a few minutes, which the short window should still catch.
+
+## Critical free space
+
+The ordinary disk episode clears after 30 minutes above its floor with no falling trend. On the development Mac that floor is about 50 GB. In December 2026, an urgent warning at 117 MB free was followed by recoveries well below that floor and several drops to about 1 GB. The previous alert's forecast and free-space values kept the repeat rules from warning again. See the [incident and replay plan](../disk-alert-reliability-plan.md).
+
+Use raw free space for a separate critical warning, at or below the smaller of 5 GB and 20% of the ordinary floor. It rearms after five monitored minutes at or above 125% of that threshold. A sustained shortage gets a reminder every four hours. Those defaults keep the critical warning useful during a partial recovery and limit restarts, brief fluctuations and prolonged shortages to a predictable number of alerts. The critical warning takes precedence when the forecast also qualifies on the same sample. Snooze and the notification ceiling still apply.
+
+Roche records notification submission separately in the unified log. If macOS rejects a critical notification or Roche's ceiling defers it, the next attempt waits at least the ordinary five-minute repeat gap and requires a fresh critical reading. Retries share the original alert history entry. macOS decides whether to present a banner after accepting the request.

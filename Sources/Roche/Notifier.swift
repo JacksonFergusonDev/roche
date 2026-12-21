@@ -33,10 +33,12 @@ final class Notifier {
         return settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional
     }
 
-    func post(_ alert: Alert, test: Bool = false) async {
+    @discardableResult
+    func post(_ alert: Alert, test: Bool = false) async -> Bool {
+        let kind = alert.kind.rawValue
         guard test || budget.allow(at: Date().timeIntervalSince1970) else {
-            log.fault("notification ceiling reached; not posting a \(alert.kind.rawValue, privacy: .public) alert")
-            return
+            log.notice("notification deferred by ceiling: \(kind, privacy: .public)")
+            return false
         }
         let message = writer.message(for: alert)
         let categoryID = "roche.\(alert.kind.rawValue)"
@@ -62,8 +64,11 @@ final class Notifier {
         let request = UNNotificationRequest(identifier: categoryID, content: content, trigger: nil)
         do {
             try await center.add(request)
+            log.notice("notification accepted by macOS: \(kind, privacy: .public) test=\(test)")
+            return true
         } catch {
-            log.error("posting failed: \(error)")
+            log.error("notification rejected: \(kind, privacy: .public) test=\(test) error=\(error, privacy: .public)")
+            return false
         }
     }
 

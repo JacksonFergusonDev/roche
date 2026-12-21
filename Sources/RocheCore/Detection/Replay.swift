@@ -38,6 +38,7 @@ public enum Replay {
         for record in records {
             for alert in engine.ingest(record) {
                 events.append(.init(offset: alert.time - start, alert: alert, message: writer.message(for: alert)))
+                engine.completeNotification(for: alert, accepted: true)
             }
             if case .memory = record { peak = max(peak, engine.thrashing.averageSwapRate) }
             if engine.thrashing.state != thrashingState {

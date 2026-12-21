@@ -30,6 +30,12 @@ extension RocheSettings {
         s.disk.floorFraction = clamp(s.disk.floorFraction, 0, 0.5, d.floorFraction)
         s.disk.clearDuration = clamp(s.disk.clearDuration, 5 * 60, 6 * 3600, d.clearDuration)
         s.disk.renotifyGap = clamp(s.disk.renotifyGap, 60, 3600, d.renotifyGap)
+        s.disk.criticalMaximumBytes = min(s.disk.criticalMaximumBytes, 200_000_000_000)
+        s.disk.criticalFloorFraction = clamp(s.disk.criticalFloorFraction, 0, 0.5, d.criticalFloorFraction)
+        s.disk.criticalRecoveryFraction = clamp(s.disk.criticalRecoveryFraction, 1.05, 2, d.criticalRecoveryFraction)
+        s.disk.criticalRecoveryDuration = clamp(s.disk.criticalRecoveryDuration, 60, 3600, d.criticalRecoveryDuration)
+        s.disk.criticalReminderInterval = clamp(
+            s.disk.criticalReminderInterval, 3600, 24 * 3600, d.criticalReminderInterval)
 
         s.snoozeDuration = clamp(s.snoozeDuration, 5 * 60, 24 * 3600, defaults.snoozeDuration)
         s.watchlist = Self.saneWatchlist(s.watchlist)

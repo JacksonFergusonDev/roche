@@ -103,7 +103,8 @@ public struct MessageWriter: Sendable {
         let forecast = alert.forecast
         let free = Format.disk(forecast.availableBytes)
         let title: String
-        if alert.reason != .floor, let timeToFull = forecast.timeToFull {
+        let describesForecast = alert.reason == .forecast || alert.reason == .urgent
+        if describesForecast, let timeToFull = forecast.timeToFull {
             title = "Your disk will be full in \(Format.duration(timeToFull))"
         } else {
             title = "Your disk is almost full (\(free) left)"

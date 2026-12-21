@@ -50,6 +50,8 @@ public struct DiskAlert: Codable, Sendable, Equatable {
     public var growth: GrowthReport?
     /// Local APFS snapshots at the last count, when known.
     public var snapshotCount: Int?
+    /// A retry submits the current warning again without adding another entry to alert history.
+    public var retryingNotification: Bool? = nil
 
     public init(
         time: TimeInterval, reason: DiskAlertReason, forecast: DiskForecast, importantAvailableBytes: UInt64? = nil,

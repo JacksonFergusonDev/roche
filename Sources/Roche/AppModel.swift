@@ -73,7 +73,7 @@ final class AppModel {
             settings: settings, heartbeat: heartbeat,
             isQuittable: SystemActions.isQuittable,
             onSnapshot: { [weak self] snapshot in await self?.apply(snapshot) },
-            onAlert: { [weak self] alert in await self?.notifier.post(alert) }
+            onAlert: { [weak self] alert in await self?.notifier.post(alert) ?? false }
         )
         self.monitor = monitor
         await monitor.start()
