@@ -140,8 +140,9 @@ public struct CacheCatalog: Sendable {
         var info = stat()
         guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return false }
         let project = (path as NSString).deletingLastPathComponent
-        return [path + "/CACHEDIR.TAG", project + "/Cargo.toml"].allSatisfy {
-            lstat($0, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
+        let markers = [path + "/CACHEDIR.TAG", project + "/Cargo.toml"]
+        return markers.allSatisfy { marker in
+            lstat(marker, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
         }
     }
 
