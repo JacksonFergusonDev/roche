@@ -150,7 +150,7 @@ import Testing
     @Test func swapGrowthDuringThrashingIsNotForecastAsAFillingDisk() throws {
         let result = Replay.run(try Fixtures.load("thrashing-real"))
         let forecasts = result.events.filter {
-            if case .disk(let alert) = $0.alert { alert.reason != .floor } else { false }
+            if case .disk(let alert) = $0.alert { alert.reason == .forecast || alert.reason == .urgent } else { false }
         }
         #expect(forecasts.isEmpty)
     }

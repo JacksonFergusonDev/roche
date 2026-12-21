@@ -7,12 +7,15 @@ public enum DiskAlertReason: String, Codable, Sendable, Comparable {
     case urgent
     /// Free space under the fixed floor.
     case floor
+    /// Critically low raw free space, regardless of the forecast.
+    case critical
 
     private var rank: Int {
         switch self {
         case .forecast: 0
         case .floor: 1
         case .urgent: 2
+        case .critical: 3
         }
     }
 

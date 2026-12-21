@@ -85,10 +85,46 @@ public struct DiskThresholds: Codable, Sendable, Equatable {
     /// Minimum gap between repeat notifications for the same reason (time to full halving, a lower floor).
     /// Escalating to a stronger reason always notifies.
     public var renotifyGap: TimeInterval = 5 * 60
+    public var criticalMaximumBytes: UInt64 = 5_000_000_000
+    public var criticalFloorFraction: Double = 0.2
+    public var criticalRecoveryFraction: Double = 1.25
+    public var criticalRecoveryDuration: TimeInterval = 5 * 60
+    public var criticalReminderInterval: TimeInterval = 4 * 3600
 
     public init() {}
 
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        forecastHorizon = try values.decodeIfPresent(Double.self, forKey: .forecastHorizon) ?? forecastHorizon
+        forecastFreeFraction =
+            try values.decodeIfPresent(Double.self, forKey: .forecastFreeFraction) ?? forecastFreeFraction
+        urgentHorizon = try values.decodeIfPresent(Double.self, forKey: .urgentHorizon) ?? urgentHorizon
+        floorBytes = try values.decodeIfPresent(UInt64.self, forKey: .floorBytes) ?? floorBytes
+        floorFraction = try values.decodeIfPresent(Double.self, forKey: .floorFraction) ?? floorFraction
+        clearDuration = try values.decodeIfPresent(Double.self, forKey: .clearDuration) ?? clearDuration
+        renotifyGap = try values.decodeIfPresent(Double.self, forKey: .renotifyGap) ?? renotifyGap
+        criticalMaximumBytes =
+            try values.decodeIfPresent(UInt64.self, forKey: .criticalMaximumBytes) ?? criticalMaximumBytes
+        criticalFloorFraction =
+            try values.decodeIfPresent(Double.self, forKey: .criticalFloorFraction) ?? criticalFloorFraction
+        criticalRecoveryFraction =
+            try values.decodeIfPresent(Double.self, forKey: .criticalRecoveryFraction) ?? criticalRecoveryFraction
+        criticalRecoveryDuration =
+            try values.decodeIfPresent(Double.self, forKey: .criticalRecoveryDuration) ?? criticalRecoveryDuration
+        criticalReminderInterval =
+            try values.decodeIfPresent(Double.self, forKey: .criticalReminderInterval) ?? criticalReminderInterval
+    }
+
     public func floor(totalBytes: UInt64) -> UInt64 {
         max(floorBytes, UInt64(Double(totalBytes) * floorFraction))
+    }
+
+    func criticalFloor(totalBytes: UInt64) -> UInt64 {
+        min(criticalMaximumBytes, UInt64(Double(floor(totalBytes: totalBytes)) * criticalFloorFraction))
+    }
+
+    func isCritical(availableBytes: UInt64, totalBytes: UInt64) -> Bool {
+        let floor = criticalFloor(totalBytes: totalBytes)
+        return floor > 0 && availableBytes <= floor
     }
 }
