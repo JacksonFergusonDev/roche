@@ -23,7 +23,7 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 - The thrashing recording uses the memory hog, the worst case. Real-app thrashing may be milder; record one if alerts seem late or missing.
 - Without Full Disk Access, guarded folders are skipped and the Trash and some container caches are reported as unreadable. This Mac now has Full Disk Access.
-- This Mac has 18 GB free on a 995 GB disk, under SPEC.md's floor (the larger of 10 GB and 5%), so Roche raises a disk alert as soon as it starts.
+- A disk alert can stay quiet through repeated drops to critical free space when an earlier alert set a more severe baseline. See the [disk alert reliability plan](engineering/disk-alert-reliability-plan.md) for the December 2026 incident and proposed fix.
 
 ## Next
 

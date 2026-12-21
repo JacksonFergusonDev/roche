@@ -5,6 +5,7 @@ Notes for working on Roche. [SPEC.md](../SPEC.md) is the build contract.
 - [Manual checks](manual-checks.md): checks that need a real Mac, permissions or a human.
 - [Readings](readings.md): how Roche's numbers compare with df, sysctl and top.
 - [Notifications](notifications.md): what was found when notifications didn't appear from the ad hoc signed bundle.
+- [Disk alert reliability plan](disk-alert-reliability-plan.md): how to warn again when the disk gets critically low after an earlier alert.
 - [Toolchain notes](toolchain.md): running Swift Testing under the Command Line Tools, bundling paths.
 - [Decisions](decisions/): one file per decision SPEC.md left open, with the reasoning.
   - [Thrashing thresholds](decisions/thresholds.md)
