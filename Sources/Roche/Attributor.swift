@@ -14,6 +14,7 @@ actor Attributor {
     /// Walks in progress. Each pass shares its budget between them, so small folders finish in their first slice
     /// while a large one (tens of seconds) progresses across many passes.
     private var walks: [SizingWalk] = []
+    private var deferredQuick = Set<String>()
     private let maximumWalks = 8
     private var timer: DispatchSourceTimer?
     private var lastSnapshotCount: TimeInterval = 0
@@ -175,7 +176,11 @@ actor Attributor {
             !walking.contains($0) && !quarantine.covers($0) && !access.wouldPrompt($0)
         }
         let entries = tracker.entries
-        let quick = due.filter { entries[$0].map { $0.lastSized != nil && $0.lastElapsed < 1 } ?? false }
+        deferredQuick.formIntersection(entries.keys)
+        let quick = due.filter { path in
+            guard !deferredQuick.contains(path), let entry = entries[path], entry.lastSized != nil else { return false }
+            return Duration.seconds(entry.lastElapsed) < budget / 2
+        }
         let quickSet = Set(quick)
         let queue = due.filter { !quickSet.contains($0) }
 
@@ -207,6 +212,7 @@ actor Attributor {
             return []
         }
         walks = outcome.unfinished
+        if let deferred = outcome.deferredQuick { deferredQuick.insert(deferred) }
         let results = outcome.finished.map { finish($0, now: now) }
         log.debug(
             "pass: \(due.count) due (first \(due.first ?? "-", privacy: .public)), \(quick.count) quick, \(results.count) sized, \(self.walks.count) walks open"
@@ -221,6 +227,7 @@ actor Attributor {
 
     private func finish(_ walk: SizingWalk, now: TimeInterval) -> BucketSize {
         let result = walk.result
+        deferredQuick.remove(result.path)
         tracker.sized(result.path, at: now, elapsed: result.elapsed)
         return BucketSize(
             time: now, path: result.path, bytes: result.bytes, status: result.status, elapsed: result.elapsed)
