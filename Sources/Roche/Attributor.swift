@@ -185,14 +185,14 @@ actor Attributor {
         let queue = due.filter { !quickSet.contains($0) }
 
         let progress = SizingProgress()
-        let (active, budget, maximumWalks, skipping, limit) = (
+        let (active, passBudget, maximumWalks, skipping, limit) = (
             walks, budget, maximumWalks, quarantine.paths.union(access.skipped), stuckLimit
         )
         let outcome = await Watchdog.run(
             name: "Roche sizing", isStuck: { progress.stuck(longerThan: limit) != nil },
             work: {
                 SizingPass.run(
-                    quick: quick, queue: queue, active: active, budget: budget, maximumWalks: maximumWalks,
+                    quick: quick, queue: queue, active: active, budget: passBudget, maximumWalks: maximumWalks,
                     skipping: skipping, progress: progress)
             })
         guard let outcome else {
