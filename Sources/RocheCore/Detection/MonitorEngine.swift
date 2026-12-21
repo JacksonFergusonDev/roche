@@ -196,6 +196,10 @@ public struct MonitorEngine: Sendable {
         GrowthReport.compute(window: window, now: now, sizes: bucketHistory, disk: diskHistory)
     }
 
+    public func cacheUsage(window: TimeInterval, now: TimeInterval, catalog: CacheCatalog) -> [CacheUsage] {
+        CacheUsage.report(sizes: bucketHistory, window: window, now: now, catalog: catalog)
+    }
+
     public func bestGrowthReport(now: TimeInterval) -> GrowthReport {
         GrowthReport.best(now: now, sizes: bucketHistory, disk: diskHistory)
     }

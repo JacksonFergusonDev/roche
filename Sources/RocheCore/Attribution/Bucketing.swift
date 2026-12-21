@@ -39,18 +39,19 @@ public struct Bucketing: Sendable {
         return ignoredPrefixes.contains { path == $0 || path.hasPrefix($0 + "/") }
     }
 
-    public func bucket(for rawPath: String) -> String? {
+    public func bucket(for rawPath: String, isCargoTarget: (String) -> Bool = { _ in false }) -> String? {
         if isIgnored(rawPath) { return nil }
         let path = Self.normalize(rawPath)
         let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         guard !parts.isEmpty else { return nil }
 
-        // A project artifact folder anywhere (node_modules and friends) is its own bucket.
-        if let index = parts.firstIndex(where: { Self.projectArtifacts.contains($0) }), index > 0 {
-            if parts[index] == "DerivedData", index >= 2, parts[index - 1] == "Xcode" {
-                return join(parts.prefix(index + 1))
+        // Keep a verified Cargo target together, including the generated files inside it.
+        for index in parts.indices.dropFirst() {
+            if Self.projectArtifacts.contains(parts[index]) { return join(parts.prefix(index + 1)) }
+            if parts[index] == "target" {
+                let candidate = join(parts.prefix(index + 1))
+                if isCargoTarget(candidate) { return candidate }
             }
-            return join(parts.prefix(index + 1))
         }
 
         if path == home || path.hasPrefix(home + "/") {
@@ -67,6 +68,8 @@ public struct Bucketing: Sendable {
         case "Library":
             guard rel.count >= 2 else { return keep(1) }
             switch rel[1] {
+            case "pnpm" where rel.count >= 3 && rel[2] == "store":
+                return keep(3)
             case "Developer":
                 // ~/Library/Developer/Xcode/DerivedData, ~/Library/Developer/CoreSimulator, ...
                 if rel.count >= 3, rel[2] == "Xcode" { return keep(min(rel.count, 4)) }

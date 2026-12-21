@@ -128,6 +128,7 @@ public struct GrowthReport: Codable, Sendable, Equatable {
 public enum BucketNaming {
     /// "CoreSimulator", "Downloads", "myrepo/node_modules", "Caches/com.apple.Safari".
     public static func displayName(_ path: String) -> String {
+        if path.hasSuffix("/Library/Group Containers/HUAQ24HBR6.dev.orbstack") { return "OrbStack" }
         let components = path.split(separator: "/").map(String.init)
         guard let last = components.last else { return path }
         let generic: Set<String> = [

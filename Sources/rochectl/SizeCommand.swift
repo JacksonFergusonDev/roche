@@ -18,6 +18,7 @@ struct Size: ParsableCommand {
         var result: SizeResult
         var duBytes: UInt64?
         var duSeconds: Double?
+        var cacheGuidance: CacheGuidance?
     }
 
     /// Sizes under the same watchdog the app uses, so a folder that blocks (a stalled file provider) can't hang the
@@ -53,7 +54,9 @@ struct Size: ParsableCommand {
         guard let result = sizeWithWatchdog(expanded) else {
             throw ExitCode.failure
         }
-        var payload = Payload(result: result)
+        let catalog = CacheCatalog(access: FolderAccess.current())
+        let guidance = result.status == .missing ? nil : catalog.guidance(for: expanded)
+        var payload = Payload(result: result, cacheGuidance: guidance)
         if compareDu {
             let start = Date()
             let process = Process()
@@ -79,6 +82,11 @@ struct Size: ParsableCommand {
             print(
                 "\(result.unreadableDirectories) folders couldn't be read. Giving your terminal Full Disk Access lets Roche-style sizing see them."
             )
+        }
+        if let guidance {
+            print(guidance.details)
+            if let preview = guidance.preview { print("Review: \(preview)") }
+            if let cleanup = guidance.cleanup { print("Clean: \(cleanup)") }
         }
         if let du = payload.duBytes, let seconds = payload.duSeconds {
             let difference = Double(Int64(result.bytes) - Int64(du)) / Double(max(du, 1)) * 100

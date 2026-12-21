@@ -354,6 +354,9 @@ struct DiskSection: View {
                     .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            if !snapshot.caches.isEmpty {
+                CacheList(caches: snapshot.caches)
+            }
             Text("Sizes are allocated space. APFS clones and hard links can make them overcount.")
                 .font(.caption2).foregroundStyle(.tertiary)
         }
@@ -379,17 +382,77 @@ struct BucketRow: View {
             if let command = CleanupHints.command(for: bucket.path) {
                 HStack {
                     Text(command).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                    Button {
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(command, forType: .string)
-                    } label: {
-                        Image(systemName: "doc.on.doc")
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Copy the usual cleanup command")
+                    CopyCommand(label: "Copy", command: command)
                 }
             }
         }
+    }
+}
+
+struct CacheList: View {
+    var caches: [CacheUsage]
+
+    var body: some View {
+        DisclosureGroup("Caches and tool storage") {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(caches, id: \.size.path) { cache in
+                        DisclosureGroup {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(BucketNaming.abbreviate(cache.size.path))
+                                    .font(.caption.monospaced()).textSelection(.enabled)
+                                Text(
+                                    "Measured \(Date(timeIntervalSince1970: cache.size.time).formatted(.relative(presentation: .named)))"
+                                )
+                                .font(.caption).foregroundStyle(.secondary)
+                                Text(cache.guidance.details).font(.caption).foregroundStyle(.secondary)
+                                if let preview = cache.guidance.preview {
+                                    CopyCommand(label: "Copy Review Command", command: preview)
+                                }
+                                if let cleanup = cache.guidance.cleanup {
+                                    CopyCommand(label: "Copy Cleanup Command", command: cleanup)
+                                }
+                                Button("Reveal in Finder") { SystemActions.reveal(path: cache.size.path) }
+                                    .buttonStyle(.link).font(.caption)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        } label: {
+                            HStack {
+                                Text(cache.guidance.name)
+                                Spacer()
+                                if let change = cache.change, change != 0 {
+                                    Text(Format.diskChange(change)).help("Change over the last 3 hours")
+                                }
+                                let prefix = cache.size.status == .ok ? "" : "≥"
+                                Text(prefix + Format.disk(cache.size.bytes))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .font(.callout)
+                            .monospacedDigit()
+                            .help(BucketNaming.abbreviate(cache.size.path))
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 200)
+        }
+    }
+}
+
+struct CopyCommand: View {
+    var label: String
+    var command: String
+
+    var body: some View {
+        Button {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(command, forType: .string)
+        } label: {
+            Label(label, systemImage: "doc.on.doc")
+        }
+        .buttonStyle(.link)
+        .font(.caption)
+        .help(command)
     }
 }
 

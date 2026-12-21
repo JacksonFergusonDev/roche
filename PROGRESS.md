@@ -15,6 +15,7 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 ## Current
 
+- Disk details and `rochectl disk` show recent sizes for known caches and container storage, with commands you can copy. See [cache attribution](engineering/decisions/cache-attribution.md) for coverage and cleanup scope.
 - M6 merged (PR 4): README, footprint under the goal (0.28% CPU awake, 24 to 28 MB), and stall recovery in three layers ([self-recovery](engineering/decisions/self-recovery.md)).
 - Permissions and guardrails merged (PR 5): a setup window asks for notifications, Full Disk Access and open at login once; a stable signing identity keeps grants across rebuilds (verified on this Mac, see [permissions](engineering/decisions/permissions.md)); no guarded folder is read without Full Disk Access; [guardrails](engineering/decisions/guardrails.md) cap notifications, CPU, memory and history writes. Every milestone in SPEC.md is done.
 - Thrashing retuned against a recorded episode (`just record-thrashing`): the 40 MB/s entry threshold stays, the exit level rose to half of it, and reminders need heavy swapping right now. See [thresholds](engineering/decisions/thresholds.md). The disk forecast leaves out swap files, so thrashing no longer raises "disk will be full" alerts ([disk forecast](engineering/decisions/disk-forecast.md)).

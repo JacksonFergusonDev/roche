@@ -14,6 +14,7 @@ Notes for working on Roche. [SPEC.md](../SPEC.md) is the build contract.
   - [App shell](decisions/app-shell.md)
   - [Bucket depth rules](decisions/bucketing.md)
   - [Keeping disk attribution cheap](decisions/attribution-cost.md)
+  - [Cache and tool storage attribution](decisions/cache-attribution.md)
   - [Keeping the database under 100 MB](decisions/storage-size.md)
   - [Recovering from stalls](decisions/self-recovery.md)
   - [Permissions without prompts](decisions/permissions.md)

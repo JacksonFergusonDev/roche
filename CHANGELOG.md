@@ -4,6 +4,7 @@ What changed in each release of Roche, for people using it. Add entries under Un
 
 ## Unreleased
 
+- See the biggest measured caches and tool storage in the Disk view and `rochectl disk`, even when they haven't grown lately. You can copy scoped cleanup commands for Cargo worktrees, uv, Homebrew, OrbStack and Docker, npm, pnpm and prek.
 - `rochectl sample` takes a live reading of memory pressure, swap traffic, the top apps by memory and free disk space.
 - `rochectl memory` lists apps by memory use, with how much each grew over the last 15 and 60 minutes once the app has been recording.
 - `rochectl status`, `rochectl prune` and `rochectl db-path` inspect and maintain Roche's history database.

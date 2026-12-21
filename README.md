@@ -49,7 +49,7 @@ Click the menu bar icon to see:
 
 - **Overview**: memory pressure and swap traffic now, your top five apps by memory with how much they grew in the last hour, free disk space and when it will run out if it's falling, the folders that grew most in the last 3 hours, and recent alerts.
 - **Memory**: pressure, swap and compressed memory in detail, with a Quit button next to each app.
-- **Disk**: free space with and without purgeable space, a graph of the last 6 hours, local Time Machine snapshots, and each growing folder with a button to reveal it in Finder and, for well-known caches, the usual cleanup command to copy.
+- **Disk**: free space with and without purgeable space, a graph of the last 6 hours, local Time Machine snapshots, and growing folders you can reveal in Finder. Expand **Caches and tool storage** to see the largest recently measured caches and copy review and cleanup commands for Terminal. Add a quiet Cargo worktree’s `target` folder under Settings › Disk to measure it before your next build.
 
 The icon shows a low needle when all is well, a middle needle when memory pressure is up, and a full needle when an alert is active.
 
@@ -77,7 +77,7 @@ Roche sends one notification per episode. It reminds you if swapping goes on for
 | `rochectl sample` | One live reading of memory, top apps and disk |
 | `rochectl status` | What the app has recorded: latest samples, detector states, the disk forecast |
 | `rochectl memory --top 10` | Apps by memory, with growth over 15 and 60 minutes |
-| `rochectl disk --window 3h` | Free space history, forecast and folder growth |
+| `rochectl disk --window 3h` | Free space history, forecast, folder growth and measured caches |
 | `rochectl alerts --since 24h` | Alerts Roche raised |
 | `rochectl size <path>` | Measure a folder (add `--compare-du` to check against `du`) |
 | `rochectl record --duration 10m --out <file>` | Save raw samples to a file |
