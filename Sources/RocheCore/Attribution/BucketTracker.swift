@@ -22,6 +22,8 @@ public struct BucketTracker: Sendable {
     public var watchlistInterval: TimeInterval = 3600
     public var quietWatchlistInterval: TimeInterval = 24 * 3600
     public var alwaysHourly: [String] = []
+    /// Keep the baseline for these watched folders from waiting behind event backlogs.
+    public var priorityWatchlist: Set<String> = []
     /// How many event-driven buckets to remember. Old quiet ones are forgotten first.
     public var capacity = 2000
 
@@ -71,16 +73,19 @@ public struct BucketTracker: Sendable {
     }
 
     /// Buckets due for sizing at `now`, in priority order:
-    /// 1. folders sized before that changed since (a second size is what turns into growth), and always-hourly ones;
-    /// 2. folders never sized that have changes;
-    /// 3. never-sized or quiet watchlist folders.
+    /// 1. priority watchlist folders without a recent baseline;
+    /// 2. folders sized before that changed since (a second size is what turns into growth), and always-hourly ones;
+    /// 3. folders never sized that have changes;
+    /// 4. never-sized or quiet watchlist folders.
     /// Within a tier, more events go first.
     public func due(now: TimeInterval) -> [String] {
         entries.compactMap { path, entry -> (String, Int)? in
             let since = entry.lastSized.map { now - $0 } ?? .infinity
             let changed = entry.eventsSinceSized > 0
             let tier: Int
-            if changed {
+            if entry.isWatchlist, since >= quietWatchlistInterval, priorityWatchlist.contains(path) {
+                tier = 4
+            } else if changed {
                 tier = entry.lastSized != nil ? 3 : 2
             } else {
                 tier = alwaysHourly.contains(path) ? 3 : 1

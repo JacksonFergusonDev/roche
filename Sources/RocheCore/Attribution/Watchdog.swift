@@ -106,11 +106,12 @@ public enum SizingPass {
         public var finished: [SizingWalk]
         /// Walks that used their slice without finishing, to continue next pass.
         public var unfinished: [SizingWalk]
+        /// A quick folder that needs to be retried in the resumable queue.
+        public var deferredQuick: String?
     }
 
-    /// Sizes `quick` folders first, each in one go, then shares the rest of the budget round-robin across up to
-    /// `maximumWalks` walks, starting new ones from `queue` as slots free up. A quick folder that runs out of budget
-    /// is dropped and sized again next pass.
+    /// Reserves at least half the budget for resumable walks when there is work in both queues. A folder that
+    /// outgrows the quick slice moves to the resumable queue the next time it is due.
     public static func run(
         quick: [String], queue: [String], active: [SizingWalk], budget: Duration, maximumWalks: Int,
         skipping: Set<String>, progress: SizingProgress
@@ -124,10 +125,17 @@ public enum SizingPass {
             return walk
         }
 
+        let quickDeadline = active.isEmpty && queue.isEmpty ? deadline : clock.now + budget / 2
+        var deferredQuick: String?
         for path in quick {
-            guard clock.now < deadline else { break }
+            guard clock.now < quickDeadline else { break }
             var walk = makeWalk(path)
-            if walk.run(until: deadline, progress: progress) { finished.append(walk) }
+            if walk.run(until: quickDeadline, progress: progress) {
+                finished.append(walk)
+            } else {
+                deferredQuick = path
+                break
+            }
         }
 
         var queue = queue[...]
@@ -155,7 +163,7 @@ public enum SizingPass {
             }
             active = unfinished
         }
-        return Outcome(finished: finished, unfinished: active)
+        return Outcome(finished: finished, unfinished: active, deferredQuick: deferredQuick)
     }
 }
 

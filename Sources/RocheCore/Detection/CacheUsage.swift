@@ -59,7 +59,7 @@ public struct CacheCatalog: Sendable {
         [orbStack, dockerDesktop].contains { BucketNaming.expand($0, home: home) == path }
     }
 
-    public func guidance(for path: String) -> CacheGuidance? {
+    public func guidance(for path: String, includeCargoTargets: Bool = true) -> CacheGuidance? {
         let home = access.home
         let short = BucketNaming.abbreviate(path, home: home)
         if Self.isContainerStorage(path, home: home) {
@@ -117,7 +117,7 @@ public struct CacheCatalog: Sendable {
                     "From your project, use its Playwright CLI to list installed browsers or uninstall the browsers for that version."
             )
         default:
-            guard isCargoTarget(path) else { return nil }
+            guard includeCargoTargets, isCargoTarget(path) else { return nil }
             let project = (path as NSString).deletingLastPathComponent
             // Cargo can configure intermediate output separately. Scope both directories to this measured target.
             let target = Self.quote(path)

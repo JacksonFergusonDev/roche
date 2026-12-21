@@ -97,6 +97,19 @@ import Testing
         #expect(tracker.due(now: 7200 + 86_400).contains("/w"))
     }
 
+    @Test func priorityWatchlistRefreshesOldBaselinesBeforeAnEventBacklog() {
+        var tracker = BucketTracker()
+        tracker.setWatchlist(["/cache", "/other"])
+        tracker.priorityWatchlist = ["/cache"]
+        tracker.sized("/cache", at: 0, elapsed: 0)
+        tracker.sized("/busy", at: 0, elapsed: 0)
+        tracker.record(events: ["/busy": 50, "/new": 100])
+        #expect(!tracker.due(now: tracker.quietWatchlistInterval - 1).contains("/cache"))
+        #expect(tracker.due(now: tracker.quietWatchlistInterval) == ["/cache", "/busy", "/new", "/other"])
+        tracker.sized("/cache", at: tracker.quietWatchlistInterval, elapsed: 0)
+        #expect(!tracker.due(now: tracker.quietWatchlistInterval + 3600).contains("/cache"))
+    }
+
     @Test func pendingEventsAreHandedOutOnce() {
         var tracker = BucketTracker()
         tracker.record(events: ["/a": 2])
