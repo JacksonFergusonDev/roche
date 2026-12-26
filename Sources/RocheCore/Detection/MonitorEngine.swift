@@ -16,6 +16,11 @@ public struct MonitorEngine: Sendable {
     /// check; the default accepts app bundles outside /System.
     public var isQuittable: @Sendable (AppGroup) -> Bool = MonitorEngine.defaultQuittable
 
+    /// Where the command-line groups in the latest app sample came from, by group key. The app and `rochectl` set
+    /// this (`OriginResolver`); alerts and the menu both read it through `shownApps`. It plays no part in detection
+    /// or in when to notify.
+    public var origins: [String: ProcessOrigin] = [:]
+
     public private(set) var latestMemory: MemorySample?
     public private(set) var latestApps: AppSample?
     public private(set) var latestDisk: DiskSample?
@@ -233,17 +238,26 @@ public struct MonitorEngine: Sendable {
         return diskHistory.filter { $0.time >= last.time - window }
     }
 
+    /// The apps an alert and the menu list, largest first.
+    public static let shownAppCount = 5
+
+    public func shownApps() -> [AlertApp] {
+        let growth = appGrowth()
+        return (latestApps?.groups ?? []).prefix(Self.shownAppCount).map {
+            AlertApp(group: $0, growth: growth[$0.key], origin: origins[$0.key])
+        }
+    }
+
     /// The alert that would describe memory right now, whether or not the detector is thrashing.
     public func currentThrashingAlert(now: TimeInterval, reminder: Bool = false) -> ThrashingAlert {
-        let growth = appGrowth()
-        let apps = (latestApps?.groups ?? []).prefix(5).map { AlertApp(group: $0, growth: growth[$0.key]) }
+        let apps = shownApps()
         return ThrashingAlert(
             time: now,
             episodeStart: thrashing.episodeStart ?? now,
             pressure: latestMemory?.pressure ?? .normal,
             swapRate: thrashing.averageSwapRate,
             physicalBytes: latestMemory?.physicalBytes ?? 0,
-            apps: Array(apps),
+            apps: apps,
             topAppQuittable: apps.first.map { isQuittable($0.group) } ?? false,
             isReminder: reminder
         )

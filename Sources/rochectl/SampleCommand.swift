@@ -65,8 +65,11 @@ struct Sample: AsyncParsableCommand {
 }
 
 enum MemoryTable {
-    static func render(_ groups: [AppGroup], growth: [String: AppGrowth]) -> String {
+    static func render(
+        _ groups: [AppGroup], growth: [String: AppGrowth], origins: [String: ProcessOrigin] = [:]
+    ) -> String {
         var rows = [["  App", "Footprint", "Procs", "15 min", "60 min"]]
+        if !origins.isEmpty { rows[0].append("From") }
         for group in groups {
             let change = growth[group.key]
             rows.append([
@@ -76,6 +79,7 @@ enum MemoryTable {
                 change?.change15m.map(Format.memoryChange) ?? "-",
                 change?.change60m.map(Format.memoryChange) ?? "-",
             ])
+            if let origin = origins[group.key]?.summary { rows[rows.count - 1].append(origin) }
         }
         return Output.table(rows, rightAligned: [1, 2, 3, 4])
     }
