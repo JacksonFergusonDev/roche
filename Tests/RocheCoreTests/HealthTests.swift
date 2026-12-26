@@ -1,0 +1,260 @@
+import Foundation
+import Testing
+
+@testable import RocheCore
+
+@Suite struct HealthTests {
+    static let now: TimeInterval = 1_000_000
+    let now = HealthTests.now
+
+    /// A Roche that has run for a day with everything up to date.
+    func healthy() -> HealthInput {
+        HealthInput(
+            now: now, app: .running(since: now - 86_400), lastMemorySample: now - 30, lastDiskSample: now - 30,
+            diskAvailableBytes: 100_000_000_000, lastMeasurement: now - 60, lastEvents: now,
+            state: AppHealthState(
+                sizing: SizingState(), fullDiskAccess: true, notificationsAllowed: true, historyPaused: false),
+            database: DatabaseHealth(
+                exists: true, bytes: 40_000_000, schemaVersion: Store.latestSchemaVersion, integrityProblems: []))
+    }
+
+    func check(_ input: HealthInput, _ id: HealthCheck.ID) -> HealthCheck? {
+        Health.evaluate(input).checks.first { $0.id == id }
+    }
+
+    func severity(_ id: HealthCheck.ID, _ change: (inout HealthInput) -> Void) -> HealthSeverity? {
+        var input = healthy()
+        change(&input)
+        return check(input, id)?.severity
+    }
+
+    @Test func aHealthyRocheHasNothingToReport() {
+        let report = Health.evaluate(healthy())
+        #expect(report.status == .ok)
+        #expect(report.attention.isEmpty)
+        #expect(report.menuAttention.isEmpty)
+    }
+
+    @Test(arguments: [HealthCheck.ID.memorySamples, .diskSamples])
+    func samplesGoStaleAfterFiveMinutes(id: HealthCheck.ID) {
+        func set(_ input: inout HealthInput, _ time: TimeInterval?) {
+            if id == .memorySamples { input.lastMemorySample = time } else { input.lastDiskSample = time }
+        }
+        #expect(severity(id) { set(&$0, now - 300) } == .ok)
+        #expect(severity(id) { set(&$0, now - 301) } == .problem)
+        #expect(severity(id) { set(&$0, nil) } == .problem)
+    }
+
+    @Test func aMacThatJustWokeOrAnAppThatJustStartedIsNotBlamed() {
+        func overdue(_ input: inout HealthInput) {
+            input.lastMemorySample = now - 8 * 3600
+            input.lastDiskSample = nil
+            input.lastMeasurement = now - 8 * 3600
+        }
+        for woke in [true, false] {
+            var input = healthy()
+            overdue(&input)
+            if woke { input.lastWake = now - 60 } else { input.app = .running(since: now - 60) }
+            #expect(Health.evaluate(input).status == .ok)
+        }
+        // Samples are due five minutes after either, folder sizes half an hour after.
+        #expect(
+            severity(.memorySamples) {
+                overdue(&$0); $0.lastWake = now - 300
+            } == .ok)
+        #expect(
+            severity(.memorySamples) {
+                overdue(&$0); $0.lastWake = now - 301
+            } == .problem)
+        #expect(
+            severity(.folderMeasurements) {
+                overdue(&$0); $0.lastWake = now - 1800
+            } == .ok)
+        #expect(
+            severity(.folderMeasurements) {
+                overdue(&$0); $0.lastWake = now - 1801
+            } == .problem)
+    }
+
+    @Test func eventsArrivingWithNothingMeasuredIsAProblem() {
+        #expect(severity(.folderMeasurements) { $0.lastMeasurement = now - 1800 } == .ok)
+        #expect(severity(.folderMeasurements) { $0.lastMeasurement = now - 1801 } == .problem)
+        #expect(severity(.folderMeasurements) { $0.lastMeasurement = nil } == .problem)
+        // Without events there may be nothing to measure.
+        #expect(
+            severity(.folderMeasurements) {
+                $0.lastMeasurement = now - 7200; $0.lastEvents = now - 1801
+            } == .ok)
+        #expect(
+            severity(.folderMeasurements) {
+                $0.lastMeasurement = now - 7200; $0.lastEvents = nil
+            } == .ok)
+        var input = healthy()
+        input.lastMeasurement = now - 7200
+        #expect(
+            check(input, .folderMeasurements)?.message
+                == "Roche hasn't measured folders for about 2 hours, so it can't say what's using your disk.")
+    }
+
+    @Test(arguments: SizingPause.allCases)
+    func aPauseIsANoticeAndExplainsStaleMeasurements(pause: SizingPause) {
+        var input = healthy()
+        input.state.sizing = SizingState(pause: pause)
+        input.lastMeasurement = now - 7200
+        #expect(check(input, .sizingPause)?.severity == .notice)
+        #expect(check(input, .sizingPause)?.message == "Folder measuring is paused because \(pause.reason).")
+        #expect(check(input, .folderMeasurements)?.severity == .notice)
+        #expect(Health.evaluate(input).status == .notice)
+        #expect(Health.evaluate(input).menuAttention.map(\.id) == [.sizingPause, .folderMeasurements])
+    }
+
+    @Test func measuringGetsTimeToCatchUpAfterAPause() {
+        func after(_ seconds: TimeInterval) -> HealthSeverity? {
+            severity(.folderMeasurements) {
+                $0.lastMeasurement = now - 3600
+                $0.state.sizing = SizingState(resumed: now - seconds)
+            }
+        }
+        #expect(after(1800) == .ok)
+        #expect(after(1801) == .problem)
+    }
+
+    @Test func stuckFoldersAndStoppedMeasuring() {
+        #expect(severity(.stuckFolders) { $0.setAsideFolders = 0 } == .ok)
+        #expect(severity(.stuckFolders) { $0.setAsideFolders = 1 } == .notice)
+        var input = healthy()
+        input.state.sizing = SizingState(stuckWalks: 3, stopped: true)
+        input.lastMeasurement = now - 7200
+        #expect(check(input, .stuckFolders)?.severity == .problem)
+        #expect(check(input, .folderMeasurements)?.severity == .notice)
+        #expect(Health.evaluate(input).menuAttention.first?.id == .stuckFolders)
+        input = healthy()
+        input.setAsideFolders = 2
+        #expect(Health.evaluate(input).menuAttention.isEmpty)
+    }
+
+    @Test func permissionsAreReportedButNotRepeatedInTheMenu() {
+        var input = healthy()
+        input.state.fullDiskAccess = false
+        input.state.notificationsAllowed = false
+        let report = Health.evaluate(input)
+        #expect(check(input, .fullDiskAccess)?.severity == .notice)
+        #expect(check(input, .notifications)?.severity == .problem)
+        #expect(report.menuAttention.isEmpty)
+        #expect(report.attention.map(\.id) == [.notifications, .fullDiskAccess])
+    }
+
+    @Test func whatTheAppHasNotSaidIsNotReported() {
+        var input = healthy()
+        input.state = AppHealthState()
+        #expect(check(input, .fullDiskAccess) == nil)
+        #expect(check(input, .notifications) == nil)
+        #expect(Health.evaluate(input).status == .ok)
+    }
+
+    @Test func pausedHistoryReplacesTheStaleChecks() {
+        var input = healthy()
+        input.state.historyPaused = true
+        input.lastMemorySample = now - 3600
+        input.lastDiskSample = now - 3600
+        input.lastMeasurement = now - 3600
+        #expect(Health.evaluate(input).attention.map(\.id) == [.history])
+        // An app that never said: under 1 GB free and nothing new means the same.
+        input.state.historyPaused = nil
+        input.diskAvailableBytes = 999_999_999
+        #expect(Health.evaluate(input).attention.map(\.id) == [.history])
+        input.diskAvailableBytes = 1_000_000_000
+        #expect(check(input, .memorySamples)?.severity == .problem)
+    }
+
+    @Test func anAppThatIsNotRunningIsOneProblemNotMany() {
+        var input = healthy()
+        input.app = .notRunning
+        input.lastMemorySample = now - 86_400
+        input.lastDiskSample = nil
+        input.lastMeasurement = nil
+        input.state.notificationsAllowed = false
+        let report = Health.evaluate(input)
+        #expect(report.attention.map(\.id) == [.app])
+        #expect(report.status == .problem)
+    }
+
+    @Test func theDatabaseIsChecked() {
+        #expect(severity(.databaseSize) { $0.database.bytes = 100_000_000 } == .ok)
+        #expect(severity(.databaseSize) { $0.database.bytes = 100_000_001 } == .notice)
+        #expect(severity(.databaseIntegrity) { $0.database.integrityProblems = ["row missing"] } == .problem)
+        #expect(severity(.databaseSchema) { $0.database.schemaVersion = Store.latestSchemaVersion - 1 } == .notice)
+        #expect(severity(.databaseSchema) { $0.database.schemaVersion = Store.latestSchemaVersion + 1 } == .problem)
+        var input = healthy()
+        input.database = DatabaseHealth(exists: true, error: "not a database")
+        #expect(Health.evaluate(input).attention.map(\.id) == [.databaseIntegrity])
+        input.database = DatabaseHealth(exists: false)
+        input.app = .notRunning
+        #expect(Health.evaluate(input).attention.map(\.id) == [.app, .history])
+    }
+}
+
+@Suite struct HealthInspectorTests {
+    let now: TimeInterval = 1_000_000
+
+    func inspect(_ url: URL, appStatus: HealthInput.AppStatus? = nil) async -> HealthInput {
+        await HealthInspector.input(databaseURL: url, now: now, lastWake: nil, appStatus: appStatus)
+    }
+
+    @Test func aMissingDatabaseIsNotCreated() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.url.appendingPathComponent("none/roche.sqlite")
+        let input = await inspect(url)
+        #expect(!input.database.exists)
+        #expect(input.app == .notRunning)
+        #expect(!FileManager.default.fileExists(atPath: url.deletingLastPathComponent().path))
+    }
+
+    @Test func aDamagedFileIsReportedAndLeftAlone() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.file("roche.sqlite")
+        let junk = Data(String(repeating: "not a database ", count: 500).utf8)
+        try junk.write(to: url)
+        let input = await inspect(url)
+        #expect(input.database.error != nil)
+        #expect(try Data(contentsOf: url) == junk)
+    }
+
+    @Test func readsHistoryAndStateWithoutChangingThem() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.file("roche.sqlite")
+        do {
+            let store = try Store(url: url)
+            var quarantine = SizingQuarantine()
+            quarantine.add("/a", at: now - 100)
+            quarantine.add("/b", at: now - 8 * 86_400)
+            try await store.setState(
+                "sizing.quarantine", String(decoding: try JSONEncoder().encode(quarantine), as: UTF8.self))
+            let state = AppHealthState(sizing: SizingState(pause: .heat), fullDiskAccess: false)
+            try await store.setState(
+                AppHealthState.stateKey, String(decoding: try JSONEncoder().encode(state), as: UTF8.self))
+            try await store.write(
+                SampleBatch(
+                    disk: [DiskSample(time: now - 60, availableBytes: 5, importantAvailableBytes: 5, totalBytes: 10)],
+                    bucketSizes: [BucketSize(time: now - 7200, path: "/a/b", bytes: 1, status: .ok)],
+                    bucketEvents: [BucketEventCount(hour: (now / 3600).rounded(.down) * 3600, path: "/a/b", events: 2)]
+                ))
+        }
+        let input = await inspect(url)
+        #expect(input.app == .running(since: nil))
+        #expect(input.lastDiskSample == now - 60)
+        #expect(input.lastMemorySample == nil)
+        #expect(input.diskAvailableBytes == 5)
+        #expect(input.lastMeasurement == now - 7200)
+        #expect(input.lastEvents == now)
+        #expect(input.state.sizing?.pause == .heat)
+        #expect(input.state.fullDiskAccess == false)
+        #expect(input.setAsideFolders == 1)
+        #expect(input.database.integrityProblems == [])
+        #expect(input.database.schemaVersion == Store.latestSchemaVersion)
+        let known = await inspect(url, appStatus: .notRunning)
+        #expect(known.app == .notRunning)
+        let reader = try Store(readingOnly: url)
+        await #expect(throws: (any Error).self) { try await reader.setState("a", "b") }
+    }
+}

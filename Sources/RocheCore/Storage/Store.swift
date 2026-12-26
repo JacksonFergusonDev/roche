@@ -153,7 +153,35 @@ public actor Store {
         try Migrations.migrate(database)
     }
 
+    /// Opens an existing database to look at it: nothing is created, migrated or written.
+    public init(readingOnly url: URL) throws {
+        self.url = url
+        database = try SQLiteDatabase(path: url.path, readOnly: true)
+        // Opening is lazy, so read something now to find a file that isn't a database.
+        try database.execute("SELECT count(*) FROM sqlite_master")
+    }
+
     public var schemaVersion: Int { database.userVersion }
+
+    /// The schema version this build writes.
+    public static var latestSchemaVersion: Int { Migrations.all.count }
+
+    /// What `PRAGMA quick_check` finds wrong, empty when nothing. It reads the whole database, so only `rochectl`
+    /// runs it.
+    public func integrityProblems() throws -> [String] {
+        let rows = try database.prepare("PRAGMA quick_check(10)").rows { $0.text(0) }
+        return rows == ["ok"] ? [] : rows
+    }
+
+    public func latestMeasurementTime() throws -> TimeInterval? {
+        try database.prepare("SELECT max(time) FROM bucket_sizes").first { $0.isNull(0) ? nil : $0.double(0) } ?? nil
+    }
+
+    /// The start of the latest hour with file events.
+    public func latestEventHour() throws -> TimeInterval? {
+        try database.prepare("SELECT max(hour) FROM fsevent_buckets").first { $0.isNull(0) ? nil : $0.double(0) }
+            ?? nil
+    }
 
     // MARK: Writing
 

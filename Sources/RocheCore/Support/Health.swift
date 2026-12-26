@@ -1,0 +1,366 @@
+import Foundation
+
+// Whether Roche can see what it's meant to watch. One evaluation feeds `rochectl doctor` and the menu's note. See
+// engineering/decisions/health.md.
+
+public enum HealthSeverity: String, Codable, Sendable, Comparable {
+    case ok, notice, problem
+
+    private var rank: Int {
+        switch self {
+        case .ok: 0
+        case .notice: 1
+        case .problem: 2
+        }
+    }
+
+    public static func < (lhs: HealthSeverity, rhs: HealthSeverity) -> Bool { lhs.rank < rhs.rank }
+}
+
+public struct HealthCheck: Codable, Sendable, Equatable {
+    public enum ID: String, Codable, Sendable {
+        case app, memorySamples, diskSamples, sizingPause, folderMeasurements, stuckFolders, fullDiskAccess, history
+        case databaseSize, databaseIntegrity, databaseSchema, notifications
+    }
+
+    public var id: ID
+    public var severity: HealthSeverity
+    public var message: String
+    /// What you can do about it, when there is something.
+    public var action: String?
+
+    public init(_ id: ID, _ severity: HealthSeverity, _ message: String, action: String? = nil) {
+        self.id = id
+        self.severity = severity
+        self.message = message
+        self.action = action
+    }
+}
+
+/// Why folder measuring, which is optional work, is waiting.
+public enum SizingPause: String, Codable, Sendable, CaseIterable {
+    case cpu, lowBattery, lowPowerMode, heat
+
+    public var reason: String {
+        switch self {
+        case .cpu: "Roche was using too much CPU"
+        case .lowBattery: "your battery is low"
+        case .lowPowerMode: "Low Power Mode is on"
+        case .heat: "your Mac is hot"
+        }
+    }
+}
+
+public struct SizingState: Codable, Sendable, Equatable {
+    public var pause: SizingPause?
+    /// When the last pause ended. Measurements get time to catch up after it.
+    public var resumed: TimeInterval?
+    /// Walks abandoned as stuck since the app started.
+    public var stuckWalks: Int
+    /// Whether measuring stopped until a restart because too many walks got stuck.
+    public var stopped: Bool
+
+    public init(
+        pause: SizingPause? = nil, resumed: TimeInterval? = nil, stuckWalks: Int = 0, stopped: Bool = false
+    ) {
+        self.pause = pause
+        self.resumed = resumed
+        self.stuckWalks = stuckWalks
+        self.stopped = stopped
+    }
+}
+
+/// What only the running app knows, saved under `stateKey` whenever it changes so `rochectl` can see it. A nil field
+/// means the app hasn't said, as with a database written by an older version.
+public struct AppHealthState: Codable, Sendable, Equatable {
+    public static let stateKey = "health.app"
+
+    public var sizing: SizingState?
+    public var fullDiskAccess: Bool?
+    public var notificationsAllowed: Bool?
+    public var historyPaused: Bool?
+
+    public init(
+        sizing: SizingState? = nil, fullDiskAccess: Bool? = nil, notificationsAllowed: Bool? = nil,
+        historyPaused: Bool? = nil
+    ) {
+        self.sizing = sizing
+        self.fullDiskAccess = fullDiskAccess
+        self.notificationsAllowed = notificationsAllowed
+        self.historyPaused = historyPaused
+    }
+}
+
+public struct DatabaseHealth: Sendable, Equatable {
+    public var exists: Bool
+    public var bytes: UInt64?
+    public var schemaVersion: Int?
+    /// Set when the database exists but couldn't be read.
+    public var error: String?
+    /// What `PRAGMA quick_check` found wrong; empty when it passed, nil when it wasn't run.
+    public var integrityProblems: [String]?
+
+    public init(
+        exists: Bool, bytes: UInt64? = nil, schemaVersion: Int? = nil, error: String? = nil,
+        integrityProblems: [String]? = nil
+    ) {
+        self.exists = exists
+        self.bytes = bytes
+        self.schemaVersion = schemaVersion
+        self.error = error
+        self.integrityProblems = integrityProblems
+    }
+}
+
+public struct HealthInput: Sendable {
+    public enum AppStatus: Sendable, Equatable {
+        /// `since` is when the app started, if known.
+        case running(since: TimeInterval?)
+        case notRunning
+    }
+
+    public var now: TimeInterval
+    public var app: AppStatus
+    /// When the Mac last woke. Nothing is overdue until it has been awake long enough.
+    public var lastWake: TimeInterval?
+    public var lastMemorySample: TimeInterval?
+    public var lastDiskSample: TimeInterval?
+    public var diskAvailableBytes: UInt64?
+    public var lastMeasurement: TimeInterval?
+    /// The latest time file events may have been recorded.
+    public var lastEvents: TimeInterval?
+    public var state: AppHealthState
+    /// Folders set aside for a week because measuring them got stuck.
+    public var setAsideFolders: Int
+    public var database: DatabaseHealth
+
+    public init(
+        now: TimeInterval, app: AppStatus, lastWake: TimeInterval? = nil, lastMemorySample: TimeInterval? = nil,
+        lastDiskSample: TimeInterval? = nil, diskAvailableBytes: UInt64? = nil, lastMeasurement: TimeInterval? = nil,
+        lastEvents: TimeInterval? = nil, state: AppHealthState = AppHealthState(), setAsideFolders: Int = 0,
+        database: DatabaseHealth
+    ) {
+        self.now = now
+        self.app = app
+        self.lastWake = lastWake
+        self.lastMemorySample = lastMemorySample
+        self.lastDiskSample = lastDiskSample
+        self.diskAvailableBytes = diskAvailableBytes
+        self.lastMeasurement = lastMeasurement
+        self.lastEvents = lastEvents
+        self.state = state
+        self.setAsideFolders = setAsideFolders
+        self.database = database
+    }
+}
+
+public struct HealthReport: Codable, Sendable, Equatable {
+    public var checks: [HealthCheck]
+
+    public init(checks: [HealthCheck]) {
+        self.checks = checks
+    }
+
+    public var status: HealthSeverity { checks.map(\.severity).max() ?? .ok }
+
+    /// Checks that aren't ok, the most serious first, otherwise in the order they were made.
+    public var attention: [HealthCheck] {
+        checks.filter { $0.severity == .problem } + checks.filter { $0.severity == .notice }
+    }
+
+    /// What the menu's one line should report. Left out: what the menu already says elsewhere (notifications, Full
+    /// Disk Access, storage errors), upkeep that isn't yours to do there, and folders set aside one at a time.
+    public var menuAttention: [HealthCheck] {
+        attention.filter {
+            switch $0.id {
+            case .memorySamples, .diskSamples, .sizingPause, .folderMeasurements, .history: true
+            case .stuckFolders: $0.severity == .problem
+            case .app, .fullDiskAccess, .notifications, .databaseSize, .databaseIntegrity, .databaseSchema: false
+            }
+        }
+    }
+}
+
+public enum Health {
+    /// Samples are written at least once a minute, so this is well past late.
+    public static let samplesStaleAfter: TimeInterval = 5 * 60
+    /// Below this much free space Roche stops adding to its history, so it never takes the last of your disk.
+    public static let historyFloorBytes: UInt64 = 1_000_000_000
+    public static let databaseTargetBytes: UInt64 = 100_000_000
+
+    public static func evaluate(_ input: HealthInput) -> HealthReport {
+        let database = databaseChecks(input.database)
+        guard case .running(let started) = input.app else {
+            let app = HealthCheck(
+                .app, .problem, "Roche isn't running, so nothing is being watched.", action: "Open Roche.")
+            return HealthReport(checks: [app] + database)
+        }
+        var checks = [HealthCheck(.app, .ok, "Roche is running.")]
+        // An unreadable database says nothing about what the app has been doing.
+        if input.database.error == nil {
+            checks += watchingChecks(input, since: [started, input.lastWake].compactMap { $0 }.max())
+        }
+        return HealthReport(checks: checks + database)
+    }
+
+    /// Checks that only mean something while the app is running. `since` is the later of its start and the last wake.
+    private static func watchingChecks(_ input: HealthInput, since: TimeInterval?) -> [HealthCheck] {
+        let now = input.now
+        let state = input.state
+        func settled(_ limit: TimeInterval, from: TimeInterval?) -> Bool { from.map { now - $0 > limit } ?? true }
+        /// The app says when it pauses history. Failing that, little free space and no new samples mean the same.
+        let historyPaused =
+            state.historyPaused
+            ?? (input.diskAvailableBytes.map { $0 < historyFloorBytes } ?? false
+                && !(input.lastMemorySample.map { now - $0 <= samplesStaleAfter } ?? false))
+
+        func samples(_ id: HealthCheck.ID, _ name: String, _ last: TimeInterval?) -> HealthCheck {
+            if historyPaused { return HealthCheck(id, .ok, "\(name) readings aren't saved while history is paused.") }
+            if let last, now - last <= samplesStaleAfter {
+                return HealthCheck(id, .ok, "\(name) readings are up to date.")
+            }
+            guard settled(samplesStaleAfter, from: since) else {
+                return HealthCheck(id, .ok, "Waiting for the first \(name.lowercased()) readings.")
+            }
+            let message =
+                last.map {
+                    "Roche hasn't recorded \(name.lowercased()) readings for \(Format.duration(now - $0))."
+                } ?? "Roche hasn't recorded any \(name.lowercased()) readings."
+            return HealthCheck(id, .problem, message, action: "Quit Roche and open it again.")
+        }
+
+        var checks = [
+            samples(.memorySamples, "Memory", input.lastMemorySample),
+            samples(.diskSamples, "Disk", input.lastDiskSample),
+        ]
+
+        let sizing = state.sizing
+        if let pause = sizing?.pause {
+            checks.append(HealthCheck(.sizingPause, .notice, "Folder measuring is paused because \(pause.reason)."))
+        } else {
+            checks.append(HealthCheck(.sizingPause, .ok, "Folder measuring isn't paused."))
+        }
+
+        let age = input.lastMeasurement.map { now - $0 }
+        let stale = age.map { $0 > GrowthReport.staleAfter } ?? true
+        let eventsArriving = input.lastEvents.map { now - $0 <= GrowthReport.staleAfter } ?? false
+        let from = [since, sizing?.resumed].compactMap { $0 }.max()
+        if historyPaused {
+            checks.append(
+                HealthCheck(.folderMeasurements, .ok, "Folder sizes aren't saved while history is paused."))
+        } else if stale, eventsArriving, settled(GrowthReport.staleAfter, from: from) {
+            // Paused or stopped measuring has its own check; this one only says what that has cost.
+            let explained = sizing?.pause != nil || sizing?.stopped == true
+            let length = age.map { "for \(Format.duration($0))" } ?? "yet"
+            checks.append(
+                HealthCheck(
+                    .folderMeasurements, explained ? .notice : .problem,
+                    "Roche hasn't measured folders \(length), so it can't say what's using your disk.",
+                    action: explained ? nil : "Quit Roche and open it again."))
+        } else {
+            let message =
+                age.map { "Folders were last measured \(Format.duration($0)) ago." } ?? "No folders measured yet."
+            checks.append(HealthCheck(.folderMeasurements, .ok, message))
+        }
+
+        let aside = input.setAsideFolders
+        if sizing?.stopped == true {
+            checks.append(
+                HealthCheck(
+                    .stuckFolders, .problem,
+                    "Roche stopped measuring folders after getting stuck \(sizing?.stuckWalks ?? 0) times.",
+                    action: "Quit Roche and open it again."))
+        } else if aside > 0 {
+            checks.append(
+                HealthCheck(
+                    .stuckFolders, .notice,
+                    "Roche is skipping \(aside) folder\(aside == 1 ? "" : "s") for up to a week because measuring \(aside == 1 ? "it" : "them") got stuck."
+                ))
+        } else {
+            checks.append(HealthCheck(.stuckFolders, .ok, "No folders are set aside as stuck."))
+        }
+
+        switch state.fullDiskAccess {
+        case false?:
+            checks.append(
+                HealthCheck(
+                    .fullDiskAccess, .notice,
+                    "Roche skips Desktop, Documents, Downloads, Pictures, Music and other apps' data without Full Disk Access.",
+                    action: "Turn on Roche in System Settings › Privacy & Security › Full Disk Access."))
+        case true?: checks.append(HealthCheck(.fullDiskAccess, .ok, "Full Disk Access is on."))
+        case nil: break
+        }
+
+        if historyPaused {
+            checks.append(
+                HealthCheck(
+                    .history, .notice, "Roche stopped adding to its history because less than 1 GB is free.",
+                    action: "Free up some disk space."))
+        } else {
+            checks.append(HealthCheck(.history, .ok, "History is being saved."))
+        }
+
+        switch state.notificationsAllowed {
+        case false?:
+            checks.append(
+                HealthCheck(
+                    .notifications, .problem, "Notifications are off, so Roche can only warn you in its menu.",
+                    action: "Turn on Roche in System Settings › Notifications."))
+        case true?: checks.append(HealthCheck(.notifications, .ok, "Notifications are on."))
+        case nil: break
+        }
+        return checks
+    }
+
+    private static func databaseChecks(_ database: DatabaseHealth) -> [HealthCheck] {
+        guard database.exists else {
+            return [HealthCheck(.history, .notice, "There's no history yet.", action: "Open Roche to start recording.")]
+        }
+        if let error = database.error {
+            return [
+                HealthCheck(
+                    .databaseIntegrity, .problem, "Roche's history database can't be read: \(error).",
+                    action: "Quit Roche, move roche.sqlite aside and open Roche again.")
+            ]
+        }
+        var checks: [HealthCheck] = []
+        if let bytes = database.bytes {
+            if bytes > databaseTargetBytes {
+                checks.append(
+                    HealthCheck(
+                        .databaseSize, .notice,
+                        "Roche's history takes \(Format.disk(bytes)), over its 100 MB target.",
+                        action: "Run rochectl prune."))
+            } else {
+                checks.append(HealthCheck(.databaseSize, .ok, "Roche's history takes \(Format.disk(bytes))."))
+            }
+        }
+        if let problems = database.integrityProblems {
+            if let first = problems.first {
+                checks.append(
+                    HealthCheck(
+                        .databaseIntegrity, .problem, "Roche's history database is damaged: \(first).",
+                        action: "Quit Roche, move roche.sqlite aside and open Roche again."))
+            } else {
+                checks.append(HealthCheck(.databaseIntegrity, .ok, "The history database passed its check."))
+            }
+        }
+        if let version = database.schemaVersion {
+            let latest = Store.latestSchemaVersion
+            if version > latest {
+                checks.append(
+                    HealthCheck(
+                        .databaseSchema, .problem, "The history database was written by a newer version of Roche.",
+                        action: "Update Roche."))
+            } else if version < latest {
+                checks.append(
+                    HealthCheck(
+                        .databaseSchema, .notice, "The history database is from an older version of Roche.",
+                        action: "Open the latest Roche to update it."))
+            } else {
+                checks.append(HealthCheck(.databaseSchema, .ok, "The history database is current."))
+            }
+        }
+        return checks
+    }
+}
