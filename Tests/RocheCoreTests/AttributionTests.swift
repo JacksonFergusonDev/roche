@@ -291,8 +291,8 @@ import Testing
     @Test func creationTimeIsKeptOnlyWhenNothingWasThereBefore() {
         var tracker = BucketTracker()
         #expect(tracker.record(result(10), at: 600).created == 500)  // never measured
-        #expect(tracker.record(result(20), at: 900).created == nil)  // had contents
-        #expect(tracker.record(result(30), at: 1200).created == nil)  // recreated over contents: unknown
+        #expect(tracker.record(result(20), at: 900).created == 500)  // the same folder
+        #expect(tracker.record(result(30, created: 1000), at: 1200).created == nil)  // recreated over contents
         #expect(tracker.record(result(0, .missing, created: nil), at: 1500).created == nil)
         #expect(tracker.record(result(40, created: 1600), at: 1800).created == 1600)  // was missing
         _ = tracker.record(result(0), at: 2100)
@@ -306,6 +306,22 @@ import Testing
         var emptied = BucketTracker()
         emptied.restore([BucketSize(time: 10, path: "/a", bytes: 0, status: .missing)])
         #expect(emptied.record(result(10), at: 600).created == 500)
+    }
+
+    @Test func aFolderThatCouldNotBeReadWasNotSeenEmpty() {
+        var tracker = BucketTracker()
+        _ = tracker.record(result(0, .unreadable, created: nil), at: 600)
+        #expect(tracker.record(result(5), at: 900).created == nil)
+        var restored = BucketTracker()
+        restored.restore([BucketSize(time: 10, path: "/a", bytes: 0, status: .unreadable)])
+        #expect(restored.record(result(5), at: 900).created == nil)
+    }
+
+    @Test func aRestartRemembersAYoungFolder() {
+        var tracker = BucketTracker()
+        tracker.restore([BucketSize(time: 700, path: "/a", bytes: 5, status: .ok, created: 500)])
+        #expect(tracker.entries["/a"]?.isNew(at: 800) == true)
+        #expect(tracker.record(result(9), at: 900).created == 500)
     }
 
     @Test func aWalkReadsTheFoldersBirthTime() throws {

@@ -177,7 +177,8 @@ actor Attributor {
         let entries = tracker.entries
         deferredQuick.formIntersection(entries.keys)
         let plan = SizingPlan(
-            due: due, walking: walks.map(\.path), entries: entries, budget: budget, deferredQuick: deferredQuick)
+            due: due, walking: walks.map(\.path), entries: entries, budget: budget, deferredQuick: deferredQuick,
+            now: now)
 
         let progress = SizingProgress()
         let (active, passBudget, maximumWalks, skipping, limit) = (
