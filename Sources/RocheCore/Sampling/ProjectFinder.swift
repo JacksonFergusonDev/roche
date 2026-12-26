@@ -34,9 +34,10 @@ public struct DiskProjectFiles: ProjectFiles {
     public func isRemote(_ path: String) -> Bool {
         var mounts: UnsafeMutablePointer<statfs>?
         let count = getmntinfo_r_np(&mounts, MNT_NOWAIT)
-        guard let mounts else { return false }
         defer { free(mounts) }
-        return UnsafeBufferPointer(start: mounts, count: max(0, Int(count))).contains { mount in
+        // Without the list any folder could be on a share, so treat it as one and leave it unread.
+        guard count > 0, let mounts else { return true }
+        return UnsafeBufferPointer(start: mounts, count: Int(count)).contains { mount in
             guard mount.f_flags & UInt32(MNT_LOCAL) == 0 else { return false }
             var name = mount.f_mntonname
             let point = withUnsafeBytes(of: &name) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
@@ -77,6 +78,10 @@ public struct ProjectFinder: Sendable {
     ]
     /// Folders inside a project that hold other people's code.
     static let dependencyFolders: Set<String> = ["node_modules", ".build"]
+    /// Folder names that say nothing about which project they're in.
+    static let genericNames: Set<String> = [
+        "src", "lib", "bin", "build", "dist", "target", "out", "test", "tests", "debug", "release",
+    ]
 
     private let home: String
     private let files: any ProjectFiles
@@ -89,6 +94,8 @@ public struct ProjectFinder: Sendable {
     }
 
     public func find(_ directory: String, access: FolderAccess) -> Result {
+        let dataless = DatalessFiles.stopMaterializing()
+        defer { DatalessFiles.restore(dataless) }
         var parts = Bucketing.normalize(directory).split(separator: "/").map(String.init)
         if let index = parts.firstIndex(where: Self.dependencyFolders.contains) { parts.removeSubrange(index...) }
         let path = "/" + parts.joined(separator: "/")
@@ -99,40 +106,58 @@ public struct ProjectFinder: Sendable {
         let installed = ["/System", "/Library", "/Applications", "/usr", "/bin", "/sbin", "/opt"]
         if (caches + installed).contains(where: { Self.isInside(path, $0) }) { return .elsewhere }
 
-        // Cloud folders, other volumes and network shares are named from the path alone, and so are folders that
-        // would make macOS ask you for permission.
+        // Cloud folders, other volumes, network shares and folders that would make macOS ask you for permission are
+        // never read. Only a worktree's path says which project it is.
         if ignored.isIgnored(path) || access.wouldPrompt(path) || files.isRemote(path) {
-            return unmarked(parts, path: path)
+            return worktreeFromPath(parts, path: path)
         }
+        // Hidden folders in your home folder and `~/Library` hold tools' own files, some of them repositories
+        // (`~/.nvm`, editor extensions). Only a linked worktree there is something you're working on.
+        let homeDepth = home.split(separator: "/").count
+        let toolFolder =
+            Self.isInside(path, home) && (parts[homeDepth].hasPrefix(".") || parts[homeDepth] == "Library")
         var folder = parts
         var manifest: [String]?
         while !folder.isEmpty {
             let candidate = "/" + folder.joined(separator: "/")
             if candidate == home { break }
-            if files.exists(candidate + "/.git") { return .project(repository(folder, path: candidate)) }
+            if files.exists(candidate + "/.git") {
+                let project = repository(folder, path: candidate)
+                if !toolFolder || project.worktree != nil { return .project(project) }
+                break
+            }
             if manifest == nil, Self.manifests.contains(where: { files.exists(candidate + "/" + $0) }) {
                 manifest = folder
             }
             folder.removeLast()
         }
+        if toolFolder { return worktreeFromPath(parts, path: path) }
         if let manifest {
             return .project(Project(key: "/" + manifest.joined(separator: "/"), name: manifest[manifest.count - 1]))
         }
+        if case .project(let project) = worktreeFromPath(parts, path: path) { return .project(project) }
         return unmarked(parts, path: path)
+    }
+
+    /// `<project>/…/worktrees/<name>`, readable from the path alone.
+    private func worktreeFromPath(_ parts: [String], path: String) -> Result {
+        guard let index = parts.firstIndex(of: "worktrees"), let found = WorktreeRollup.location(path),
+            found.name.hasSuffix(" worktrees"), found.key != found.container
+        else { return .elsewhere }
+        return .project(Project(key: found.key, name: String(found.name.dropLast(10)), worktree: parts[index + 1]))
     }
 
     /// The folder itself, when its name is likely to mean something to you.
     private func unmarked(_ parts: [String], path: String) -> Result {
-        // `<project>/…/worktrees/<name>`, readable from the path alone.
-        if let index = parts.firstIndex(of: "worktrees"), let found = WorktreeRollup.location(path),
-            found.name.hasSuffix(" worktrees"), found.key != found.container
-        {
-            return .project(
-                Project(key: found.key, name: String(found.name.dropLast(10)), worktree: parts[index + 1]))
-        }
-        let meaningless = ["/private", "/var", "/tmp", "/dev", home + "/Library"]
+        let meaningless = ["/private", "/var", "/tmp", "/dev"]
         if meaningless.contains(where: { Self.isInside(path, $0) }) { return .elsewhere }
-        guard let name = parts.last, !name.hasPrefix(".") else { return .elsewhere }
+        // `~/Developer` and the like hold projects, as `/Users` holds home folders.
+        let holdsOthers =
+            (Self.isInside(path, home) && parts.count == home.split(separator: "/").count + 1)
+            || (parts.first == "Users" && parts.count <= 2)
+        guard !holdsOthers, let name = parts.last, !name.hasPrefix("."),
+            !Self.genericNames.contains(name.lowercased())
+        else { return .elsewhere }
         return .project(Project(key: path, name: name))
     }
 

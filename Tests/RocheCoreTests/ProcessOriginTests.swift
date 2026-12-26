@@ -160,11 +160,59 @@ private let repoFiles = FakeFiles([repo + "/.git"])
     @Test func aRuntimeBundledInsideAnAppsFilesYieldsToTheAppAboveIt() {
         let runtime = home + "/Library/Application Support/Desk/cli/1.0/agent.app/Contents/MacOS/agent"
         let inspector = FakeInspector([
-            100: entry(200, compiler), 200: entry(300, runtime), 300: entry(1, "/Applications/Desk.app/x"),
+            100: entry(200, compiler), 200: entry(300, runtime),
+            300: entry(1, "/Applications/Desk.app/Contents/MacOS/Desk"),
         ])
         #expect(origin(inspector, [process(100)]) == ProcessOrigin(app: "Desk"))
         inspector.set(200, entry(1, runtime))
         #expect(origin(inspector, [process(100)]) == ProcessOrigin(app: "agent"))
+    }
+
+    private let developer = "/Applications/Xcode.app/Contents/Developer"
+
+    private var bundledTools: [String] {
+        [
+            developer + "/usr/bin/make",
+            developer + "/usr/bin/swift-test",
+            developer + "/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python",
+            developer + "/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-build",
+            "/Library/Developer/CommandLineTools/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python",
+            "/Applications/Editor.app/Contents/Resources/app/bin/tool",
+            "/Applications/Editor.app/Contents/MacOS/xbin/tool",
+        ]
+    }
+
+    @Test func toolsShippedInsideABundleAreNotTheApp() {
+        for tool in bundledTools {
+            let inspector = FakeInspector([
+                100: entry(200, compiler, start: 30, in: repo), 200: entry(300, tool, start: 20, in: repo),
+                300: entry(400, shell, start: 15, in: repo), 400: entry(1, terminal, start: 10),
+            ])
+            #expect(
+                origin(inspector, [process(100)], files: repoFiles)?.summary == "my-app, started from Terminal",
+                "\(tool)")
+            // Under a detached tmux server there is no app to name.
+            inspector.set(300, entry(1, "/opt/homebrew/bin/tmux", start: 15, in: repo))
+            #expect(origin(inspector, [process(100)], files: repoFiles)?.summary == "my-app", "\(tool)")
+        }
+    }
+
+    @Test func anXcodeBuildIsStartedFromXcode() {
+        let service =
+            "/Applications/Xcode.app/Contents/SharedFrameworks/SwiftBuild.framework/Versions/A/PlugIns/SWBBuildService.bundle/Contents/MacOS/SWBBuildService"
+        let inspector = FakeInspector([
+            100: entry(200, compiler), 200: entry(300, service),
+            300: entry(1, "/Applications/Xcode.app/Contents/MacOS/Xcode"),
+        ])
+        #expect(origin(inspector, [process(100)]) == ProcessOrigin(app: "Xcode"))
+    }
+
+    @Test func anAppsMainProgramAndItsHelperAppsNameTheApp() {
+        let helper =
+            "/Applications/Editor.app/Contents/Frameworks/Editor Helper.app/Contents/MacOS/Editor Helper"
+        #expect(OriginResolver.appName(ofExecutable: helper) == "Editor")
+        #expect(OriginResolver.appName(ofExecutable: terminal) == "Terminal")
+        for tool in bundledTools { #expect(OriginResolver.appName(ofExecutable: tool) == nil, "\(tool)") }
     }
 
     @Test func appGroupsAreNotResolved() {
@@ -177,19 +225,71 @@ private let repoFiles = FakeFiles([repo + "/.git"])
         #expect(inspector.detailReads == 0)
     }
 
-    @Test func eachProcessIsReadOnceUntilAccessChanges() {
+    @Test func aProcessIsNotReadAgainForAWhile() {
         let inspector = terminalSession()
         var resolver = OriginResolver(inspector: inspector, files: repoFiles, home: home)
         let processes = [process(100)]
         let groups = AppGrouping.topGroups(processes)
-        _ = resolver.origins(for: groups, processes: processes, fullDiskAccess: false)
+        _ = resolver.origins(for: groups, processes: processes, fullDiskAccess: false, now: 0)
         let first = inspector.detailReads
-        _ = resolver.origins(for: groups, processes: processes, fullDiskAccess: false)
+        _ = resolver.origins(for: groups, processes: processes, fullDiskAccess: false, now: 30)
         let again = inspector.detailReads
         #expect(again == first)
-        _ = resolver.origins(for: groups, processes: processes, fullDiskAccess: true)
+        _ = resolver.origins(for: groups, processes: processes, fullDiskAccess: true, now: 31)
         let afterAccess = inspector.detailReads
         #expect(afterAccess == first * 2)
+    }
+
+    @Test func aChangeOfFolderIsSeenAfterAMinuteAndTheAppIsKept() {
+        let inspector = terminalSession()
+        let files = FakeFiles([repo + "/.git", "/Users/x/code/other/.git"])
+        var resolver = OriginResolver(inspector: inspector, files: files, home: home)
+        let processes = [process(100)]
+        let groups = AppGrouping.topGroups(processes)
+        func read(at now: TimeInterval) -> String? {
+            resolver.origins(for: groups, processes: processes, fullDiskAccess: false, now: now)["compiler"]?.summary
+        }
+        let before = read(at: 0)
+        #expect(before == "my-app, started from Terminal")
+        let asked = files.asked.count
+        let unchanged = read(at: 60)
+        #expect(unchanged == before)
+        #expect(files.asked.count == asked)
+        inspector.set(100, entry(200, compiler, start: 30, in: "/Users/x/code/other"))
+        // The terminal has quit since, orphaning the shell.
+        inspector.set(200, entry(1, shell, start: 20, in: repo))
+        let soon = read(at: 90)
+        #expect(soon == before)
+        let later = read(at: 120)
+        #expect(later == "other, started from Terminal")
+    }
+
+    @Test func aMissingPartIsLookedForAgain() {
+        let inspector = terminalSession(directory: "/")
+        inspector.set(400, entry(1, "/usr/bin/not-an-app", start: 10))
+        var resolver = OriginResolver(inspector: inspector, files: repoFiles, home: home)
+        let processes = [process(100)]
+        let groups = AppGrouping.topGroups(processes)
+        let none = resolver.origins(for: groups, processes: processes, fullDiskAccess: false, now: 0)
+        #expect(none.isEmpty)
+        inspector.set(100, entry(200, compiler, start: 30, in: repo))
+        inspector.set(400, entry(1, terminal, start: 10))
+        let found = resolver.origins(for: groups, processes: processes, fullDiskAccess: false, now: 60)
+        #expect(found["compiler"]?.summary == "my-app, started from Terminal")
+    }
+
+    @Test func namesAreMadeFitToShow() {
+        #expect(OriginResolver.cleaned("a\u{1B}[31m\u{202E}b\nc\u{2028}d") == "a[31mbcd")
+        #expect(OriginResolver.cleaned("  my \u{A0}  app ") == "my app")
+        #expect(OriginResolver.cleaned("\u{7}\u{200F}") == nil)
+        #expect(OriginResolver.cleaned(String(repeating: "a", count: 100))?.count == OriginResolver.longestName)
+        let stacked = "e" + String(repeating: "\u{301}", count: 500)
+        #expect((OriginResolver.cleaned(stacked)?.unicodeScalars.count ?? 0) <= 2 * OriginResolver.longestName)
+
+        let inspector = terminalSession(directory: "/Users/x/code/\u{1B}\u{202E}")
+        inspector.set(400, entry(1, "/Applications/Bad\u{202E}.app/Contents/MacOS/Bad", start: 10))
+        let files = FakeFiles(["/Users/x/code/\u{1B}\u{202E}/.git"])
+        #expect(origin(inspector, [process(100)], files: files) == ProcessOrigin(app: "Bad"))
     }
 }
 
@@ -263,13 +363,45 @@ private let repoFiles = FakeFiles([repo + "/.git"])
         #expect(find("/Users/x/code/tool/src/lib", files) == project("/Users/x/code/tool", "tool"))
     }
 
+    @Test func toolInstallsAreNotProjects() {
+        let files = FakeFiles([
+            home + "/.nvm/.git", home + "/.vscode/extensions/ext-1.0/package.json",
+            home + "/Library/pnpm/global/package.json",
+        ])
+        for path in [
+            home + "/.nvm", home + "/.vscode/extensions/ext-1.0",
+            home + "/.local/share/mise/installs/node/22/lib/node_modules/pkg", home + "/Library/pnpm/global",
+        ] {
+            #expect(find(path, files) == .elsewhere, "\(path)")
+        }
+    }
+
+    @Test func aLinkedWorktreeInAHiddenFolderIsAProject() {
+        let files = FakeFiles(texts: [
+            home + "/.tool/worktrees/ab12/.git": "gitdir: /Users/x/code/my-app/.git/worktrees/ab12\n"
+        ])
+        #expect(find(home + "/.tool/worktrees/ab12", files) == project(repo, "my-app", worktree: "ab12"))
+    }
+
+    @Test func genericFoldersAreNotProjects() {
+        for path in [
+            "/Users", "/Users/other", home + "/Developer", home + "/anything", home + "/code/x/src",
+            home + "/code/x/Build", home + "/code/x/dist", home + "/code/x/release",
+        ] {
+            #expect(find(path, FakeFiles()) == .elsewhere, "\(path)")
+        }
+        // Marked, they are.
+        let files = FakeFiles([home + "/Developer/.git"])
+        #expect(find(home + "/Developer", files) == project(home + "/Developer", "Developer"))
+    }
+
     @Test func otherwiseTheFolderItselfIsTheProject() {
         #expect(find("/Users/x/code/scripts", FakeFiles()) == project("/Users/x/code/scripts", "scripts"))
     }
 
     @Test func aHomeFolderRepositoryIsNotAProject() {
         let files = FakeFiles([home + "/.git"])
-        #expect(find("/Users/x/notes", files) == project("/Users/x/notes", "notes"))
+        #expect(find("/Users/x/code/notes", files) == project("/Users/x/code/notes", "notes"))
     }
 
     @Test func dependenciesBelongToTheProjectHoldingThem() {
@@ -316,7 +448,7 @@ private let repoFiles = FakeFiles([repo + "/.git"])
             #expect(files.asked.isEmpty, "\(folder)")
         }
         let files = FakeFiles([home + "/Documents/a/.git"])
-        #expect(find(home + "/Documents/a/b", files) == project(home + "/Documents/a/b", "b"))
+        #expect(find(home + "/Documents/a/b", files) == .elsewhere)
         #expect(
             find(home + "/Documents/a/b", files, fullDiskAccess: true) == project(home + "/Documents/a", "a"))
         #expect(
@@ -330,7 +462,10 @@ private let repoFiles = FakeFiles([repo + "/.git"])
             _ = find(path, files, fullDiskAccess: true)
         }
         #expect(files.asked.isEmpty)
-        #expect(find("/Volumes/Disk/a", files) == project("/Volumes/Disk/a", "a"))
+        #expect(find("/Volumes/Disk/a", files) == .elsewhere)
+        #expect(
+            find("/Volumes/Disk/a/worktrees/w", files)
+                == project("/Volumes/Disk/a", "a", worktree: "w"))
     }
 }
 
