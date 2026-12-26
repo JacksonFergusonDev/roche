@@ -476,6 +476,21 @@ import Testing
         #expect(engine.growthReport(window: 3600, now: 3 * day).buckets.map(\.change) == [-40])
     }
 
+    @Test func aClockThatJumpedAheadAndBackDoesNotStopTheTrimming() {
+        var engine = MonitorEngine()
+        let hour = 3600.0
+        func size(_ time: Double, _ bytes: UInt64) -> BucketSize {
+            BucketSize(time: time, path: "/a", bytes: bytes, status: .ok)
+        }
+        engine.ingest([BucketSize(time: 1_000_000 * hour, path: "/b", bytes: 1, status: .ok)])
+        engine.ingest([size(100 * hour, 10)])
+        engine.ingest([size(101 * hour, 20)])
+        engine.ingest([size(130 * hour, 30)])
+        // A window wide enough to see everything kept: the 10 is gone, so it starts from the 20.
+        let report = engine.growthReport(window: 200 * hour, now: 130 * hour)
+        #expect(report.buckets.first { $0.path == "/a" }?.startBytes == 20)
+    }
+
     @Test func settingsChangesReachTheDetectors() {
         var engine = MonitorEngine()
         var settings = RocheSettings()

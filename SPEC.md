@@ -167,6 +167,7 @@ A command-line tool over RocheCore, built with `swift-argument-parser`. It exist
 - `rochectl alerts --since 24h`: alerts raised.
 - `rochectl size <path>`: size a directory with the `getattrlistbulk` sizer and print time taken (benchmark and check against `du -sk`).
 - `rochectl replay <fixture>`: run the detectors over a recorded fixture and print the alerts they would raise.
+- `rochectl backtest`: replay the database through the detectors, read only, and score the alerts.
 - `rochectl record --duration 10m --out <file>`: record raw memory and disk samples to a fixture file, for tuning and tests.
 - `rochectl prune`, `rochectl db-path`.
 

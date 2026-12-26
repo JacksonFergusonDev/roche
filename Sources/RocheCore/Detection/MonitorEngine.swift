@@ -31,6 +31,7 @@ public struct MonitorEngine: Sendable {
     private var trendHistory: [DiskSample] = []
     private var swapUsed: UInt64 = 0
     private var bucketHistory: [BucketSize] = []
+    private var trimmedThrough: TimeInterval = 0
     /// When a folder was last measured, for the health checks.
     public private(set) var lastMeasured: TimeInterval?
     /// Whether folder measuring is too far behind to explain a drop (`BucketTracker.isBehind`). The app sets this.
@@ -157,8 +158,13 @@ public struct MonitorEngine: Sendable {
         guard let newest = sizes.map(\.time).max() else { return }
         bucketHistory.append(contentsOf: sizes)
         lastMeasured = max(lastMeasured ?? newest, newest)
-        // Each folder's last size before that stays, as the starting point if it's deleted.
+        // Each folder's last size before that stays, as the starting point if it's deleted. Reports ignore anything
+        // else older, so trimming once an hour is enough; with tens of thousands of sizes a day, doing it on every
+        // pass isn't cheap.
         let cutoff = newest - 25 * 3600
+        // Either direction, so a clock that jumped ahead and came back doesn't stop the trimming.
+        guard abs(cutoff - trimmedThrough) >= 3600 else { return }
+        trimmedThrough = cutoff
         var last: [String: TimeInterval] = [:]
         for size in bucketHistory where size.time < cutoff { last[size.path] = max(last[size.path] ?? 0, size.time) }
         bucketHistory.removeAll { $0.time < cutoff && $0.time != last[$0.path] }

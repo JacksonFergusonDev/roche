@@ -83,6 +83,7 @@ Roche sends one notification per episode. It reminds you if swapping goes on for
 | `rochectl size <path>` | Measure a folder (add `--compare-du` to check against `du`) |
 | `rochectl record --duration 10m --out <file>` | Save raw samples to a file |
 | `rochectl replay <file>` | Show the alerts Roche would raise for recorded samples |
+| `rochectl backtest` | Replay your recorded history and score the alerts, optionally with other thresholds |
 | `rochectl prune`, `rochectl db-path` | Database upkeep and location |
 
 ## Privacy
