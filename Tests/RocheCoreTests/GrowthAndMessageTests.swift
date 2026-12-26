@@ -278,6 +278,57 @@ import Testing
         #expect(message.actionTitles == ["Reveal CoreSimulator", "Show details", "Snooze 1 hour"])
     }
 
+    func report(drop: Int64, _ changes: [(String, UInt64)]) -> GrowthReport {
+        GrowthReport(
+            window: 3 * 3600,
+            buckets: changes.map { BucketGrowth(path: "/Users/x/\($0.0)", startBytes: 0, endBytes: $0.1) },
+            freeDrop: drop)
+    }
+
+    func diskAlert(_ growth: GrowthReport) -> DiskAlert {
+        DiskAlert(
+            time: 0, reason: .floor,
+            forecast: DiskForecast(
+                time: 0, availableBytes: 6_200_000_000, totalBytes: 500_000_000_000, longSlope: nil, shortSlope: nil),
+            growth: growth)
+    }
+
+    @Test func mostOfItNeedsHalfOfTheDrop() {
+        let half = report(drop: 10_000_000_000, [("A", 5_000_000_000)])
+        #expect(half.summary(namingFolders: true).last == "Most of it: A +5.0 GB.")
+        let less = report(drop: 10_000_000_000, [("A", 4_900_000_000)])
+        #expect(
+            less.summary(namingFolders: true) == [
+                "Free space fell 10 GB in the last 3 hours.", "Found growing: A +4.9 GB.",
+                "Most of the drop isn't accounted for.",
+            ])
+        #expect(less.summary(namingFolders: false).last == "Most of the drop isn't accounted for.")
+        #expect(!less.explainsMostOfDrop)
+        // Only the three folders an alert names count toward half.
+        let spread = report(
+            drop: 10_000_000_000, [("A", 1 << 30), ("B", 1 << 30), ("C", 1 << 30), ("D", 4_000_000_000)])
+        #expect(!spread.explainsMostOfDrop)
+    }
+
+    @Test func trivialGrowthIsDroppedAndNothingFoundIsSaidPlainly() {
+        let alert = diskAlert(report(drop: 14_000_000_000, [("Caches", 1_000_000), ("OrbStack", 4_100)]))
+        let message = MessageWriter().message(for: alert)
+        #expect(
+            message.body
+                == "6.2 GB free of 500 GB. Free space fell 14 GB in the last 3 hours. Roche couldn't find which folders used the space."
+        )
+        #expect(message.actionTitles == ["Show details", "Snooze 1 hour"])
+    }
+
+    @Test func withoutADropNothingIsClaimedToExplainIt() {
+        let grown = diskAlert(report(drop: 0, [("A", 2_000_000_000), ("B", 50_000_000)]))
+        #expect(
+            MessageWriter().message(for: grown).body == "6.2 GB free of 500 GB. Grew in the last 3 hours: A +2.0 GB.")
+        #expect(report(drop: -5, [("A", 1000)]).summary(namingFolders: true).isEmpty)
+        // A small drop still names smaller folders.
+        #expect(report(drop: 400_000_000, [("A", 30_000_000)]).meaningful.count == 1)
+    }
+
     @Test func diskFloorMessageMentionsSnapshots() {
         let alert = DiskAlert(
             time: 0, reason: .floor,

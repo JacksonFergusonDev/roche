@@ -39,6 +39,8 @@ struct Disk: AsyncParsableCommand {
         let catalog = CacheCatalog(access: FolderAccess.current(), brewCache: Watchlist.resolveBrewCache())
         let caches = CacheUsage.report(sizes: sizes, window: seconds, now: now, catalog: catalog)
         var growth = GrowthReport.compute(window: seconds, now: now, sizes: sizes, disk: disk)
+        // Worded from the whole report, so `--top` doesn't change the verdict.
+        let summary = growth.summary(namingFolders: false)
         growth.buckets = Array(growth.buckets.prefix(top))
         let payload = Payload(
             window: seconds,
@@ -88,10 +90,8 @@ struct Disk: AsyncParsableCommand {
             }
             print(Output.table(rows, rightAligned: [1, 2]))
         }
-        if growth.freeDrop > 0 {
-            print(
-                "\nFree space fell \(Format.disk(Double(growth.freeDrop))); folder growth explains \(Format.disk(Double(growth.explained)))."
-            )
+        if !summary.isEmpty {
+            print("\n" + summary.joined(separator: " "))
         }
         if !growth.unreadable.isEmpty {
             print(
