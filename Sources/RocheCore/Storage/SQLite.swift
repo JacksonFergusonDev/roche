@@ -11,9 +11,24 @@ public struct SQLiteError: Error, CustomStringConvertible, Sendable {
 final class SQLiteDatabase {
     private(set) var handle: OpaquePointer?
 
-    init(path: String, readOnly: Bool = false) throws {
-        let access = readOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
-        let flags = access | SQLITE_OPEN_NOMUTEX
+    enum Access {
+        case readWriteCreate, readWrite, readOnly
+        /// Read only, for a file nothing is writing: SQLite takes it as it is, with no lock or `-shm` file.
+        case immutable
+    }
+
+    init(path: String, access: Access = .readWriteCreate) throws {
+        var path = path
+        let mode: Int32
+        switch access {
+        case .readWriteCreate: mode = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE
+        case .readWrite: mode = SQLITE_OPEN_READWRITE
+        case .readOnly: mode = SQLITE_OPEN_READONLY
+        case .immutable:
+            mode = SQLITE_OPEN_READONLY | SQLITE_OPEN_URI
+            path = URL(fileURLWithPath: path).absoluteString + "?immutable=1"
+        }
+        let flags = mode | SQLITE_OPEN_NOMUTEX
         let result = sqlite3_open_v2(path, &handle, flags, nil)
         guard result == SQLITE_OK else {
             let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "open failed"

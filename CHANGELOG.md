@@ -4,6 +4,7 @@ What changed in each release of Roche, for people using it. Add entries under Un
 
 ## Unreleased
 
+- `rochectl status`, `disk`, `alerts` and `memory` never change the database, and `prune` leaves a database from another version of Roche alone.
 - Roche uses much less CPU while lots of files are changing, such as during a big build.
 - Roche no longer stops measuring folders for an hour at a time when something else it does is using the CPU, such as keeping up with a burst of file changes.
 - The menu shows one short line when something keeps Roche from seeing everything, such as folder measuring being paused or readings falling behind. It shows nothing when all is well.

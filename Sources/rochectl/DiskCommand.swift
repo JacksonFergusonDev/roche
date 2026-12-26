@@ -31,7 +31,7 @@ struct Disk: AsyncParsableCommand {
             throw ValidationError("Can't read \(window). Use forms like 1h, 3h or 24h.")
         }
         guard top >= 0 else { throw ValidationError("--top must be zero or greater.") }
-        guard let store = try database.openExisting() else { return }
+        guard let store = try await database.openForReading() else { return }
         let now = Date().timeIntervalSince1970
         let disk = try await store.diskSamples(since: now - max(seconds, 3600))
         let inWindow = disk.filter { $0.time >= now - seconds }

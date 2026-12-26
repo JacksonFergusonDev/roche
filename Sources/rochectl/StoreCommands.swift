@@ -8,13 +8,18 @@ struct DatabaseOptions: ParsableArguments {
 
     var url: URL { db.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } ?? Store.defaultURL }
 
-    /// Opens the database if it exists. Returns nil (after telling the user) when there is none yet.
-    func openExisting() throws -> Store? {
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            Output.note("No database at \(url.path) yet. Start the Roche app to begin recording.")
-            return nil
+    /// Opens the database for reading if it has any history. Returns nil (after telling the user) when there is none
+    /// yet.
+    func openForReading() async throws -> Store? {
+        if FileManager.default.fileExists(atPath: url.path), let store = try await Store.forReading(url) {
+            return store
         }
-        return try Store(url: url)
+        noHistory()
+        return nil
+    }
+
+    func noHistory() {
+        Output.note("No database at \(url.path) yet. Start the Roche app to begin recording.")
     }
 }
 
@@ -35,7 +40,8 @@ struct Prune: AsyncParsableCommand {
     @OptionGroup var database: DatabaseOptions
 
     func run() async throws {
-        guard let store = try database.openExisting() else { return }
+        guard FileManager.default.fileExists(atPath: database.url.path) else { return database.noHistory() }
+        let store = try Store(maintaining: database.url)
         let before = store.fileSize()
         let report = try await store.prune(now: Date().timeIntervalSince1970)
         try await store.optimize()
