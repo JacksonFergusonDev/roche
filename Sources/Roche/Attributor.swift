@@ -232,9 +232,7 @@ actor Attributor {
     private func finish(_ walk: SizingWalk, now: TimeInterval) -> BucketSize {
         let result = walk.result
         deferredQuick.remove(result.path)
-        tracker.sized(result.path, at: now, elapsed: result.elapsed)
-        return BucketSize(
-            time: now, path: result.path, bytes: result.bytes, status: result.status, elapsed: result.elapsed)
+        return tracker.record(result, at: now)
     }
 
     private func saveEventID() async {

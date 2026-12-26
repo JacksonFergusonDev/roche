@@ -280,3 +280,40 @@ import Testing
     #expect(tracker.entries["/q"]?.eventsSinceSized == 0)
     #expect(tracker.due(now: 4000 + 1500).contains("/d"))
 }
+
+@Suite struct CreationEvidenceTests {
+    func result(_ bytes: UInt64, _ status: BucketStatus = .ok, created: TimeInterval? = 500) -> SizeResult {
+        SizeResult(
+            path: "/a", bytes: bytes, files: 1, directories: 1, status: status, unreadableDirectories: 0,
+            elapsed: 0.01, created: created)
+    }
+
+    @Test func creationTimeIsKeptOnlyWhenNothingWasThereBefore() {
+        var tracker = BucketTracker()
+        #expect(tracker.record(result(10), at: 600).created == 500)  // never measured
+        #expect(tracker.record(result(20), at: 900).created == nil)  // had contents
+        #expect(tracker.record(result(30), at: 1200).created == nil)  // recreated over contents: unknown
+        #expect(tracker.record(result(0, .missing, created: nil), at: 1500).created == nil)
+        #expect(tracker.record(result(40, created: 1600), at: 1800).created == 1600)  // was missing
+        _ = tracker.record(result(0), at: 2100)
+        #expect(tracker.record(result(50, created: 2200), at: 2400).created == 2200)  // was empty
+    }
+
+    @Test func aRestoredFolderWithContentsGetsNoCreationTime() {
+        var tracker = BucketTracker()
+        tracker.restore([BucketSize(time: 10, path: "/a", bytes: 5, status: .ok)])
+        #expect(tracker.record(result(10), at: 600).created == nil)
+        var emptied = BucketTracker()
+        emptied.restore([BucketSize(time: 10, path: "/a", bytes: 0, status: .missing)])
+        #expect(emptied.record(result(10), at: 600).created == 500)
+    }
+
+    @Test func aWalkReadsTheFoldersBirthTime() throws {
+        let directory = try TemporaryDirectory()
+        let before = Date().timeIntervalSince1970
+        let root = directory.url.appendingPathComponent("new").path
+        try FileManager.default.createDirectory(atPath: root + "/inner", withIntermediateDirectories: true)
+        let created = try #require(BulkDirectorySizer().size(root, deadline: nil).created)
+        #expect(created >= before.rounded(.down) && created <= Date().timeIntervalSince1970)
+    }
+}

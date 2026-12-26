@@ -13,6 +13,8 @@ public struct BucketTracker: Sendable {
     public struct Entry: Codable, Sendable, Equatable {
         public var lastSized: TimeInterval?
         public var lastElapsed: TimeInterval = 0
+        /// The size at the last measurement, zero when the folder was missing.
+        public var lastBytes: UInt64?
         public var eventsSinceSized = 0
         public var isWatchlist = false
     }
@@ -47,6 +49,7 @@ public struct BucketTracker: Sendable {
             entries[size.path, default: Entry()].lastSized = size.time
             // Rows from before sizing time was stored count as a second, so they aren't treated as quick until measured.
             entries[size.path]?.lastElapsed = size.elapsed ?? 1
+            entries[size.path]?.lastBytes = size.status == .missing ? 0 : size.bytes
         }
         for count in events where count.hour + 3600 > entries[count.path]?.lastSized ?? 0 {
             entries[count.path, default: Entry()].eventsSinceSized += count.events
@@ -66,8 +69,22 @@ public struct BucketTracker: Sendable {
         return pendingEvents
     }
 
-    public mutating func sized(_ path: String, at time: TimeInterval, elapsed: TimeInterval) {
+    /// Records a finished walk and returns the row to store. The folder's creation time goes with it only when nothing
+    /// was in the folder the last time Roche looked, or Roche never had: a first measurement by itself is no evidence
+    /// of growth, and a folder deleted and recreated since it held something didn't necessarily start from nothing.
+    public mutating func record(_ result: SizeResult, at time: TimeInterval) -> BucketSize {
+        let entry = entries[result.path]
+        let sawNothing = entry?.lastSized == nil || entry?.lastBytes == 0
+        let bytes = result.status == .missing ? 0 : result.bytes
+        sized(result.path, at: time, elapsed: result.elapsed, bytes: bytes)
+        return BucketSize(
+            time: time, path: result.path, bytes: bytes, status: result.status, elapsed: result.elapsed,
+            created: sawNothing && result.status != .missing ? result.created : nil)
+    }
+
+    public mutating func sized(_ path: String, at time: TimeInterval, elapsed: TimeInterval, bytes: UInt64? = nil) {
         entries[path, default: Entry()].lastSized = time
+        entries[path]?.lastBytes = bytes
         entries[path]?.lastElapsed = elapsed
         entries[path]?.eventsSinceSized = 0
     }

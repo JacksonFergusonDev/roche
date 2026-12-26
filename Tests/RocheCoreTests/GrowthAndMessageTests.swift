@@ -28,6 +28,55 @@ import Testing
         #expect(report.unreadable == ["\(home)/Library/Caches"])
     }
 
+    func disk(_ start: UInt64, _ end: UInt64) -> [DiskSample] {
+        [
+            DiskSample(time: 0, availableBytes: start, importantAvailableBytes: start, totalBytes: 5000),
+            DiskSample(time: 3600, availableBytes: end, importantAvailableBytes: end, totalBytes: 5000),
+        ]
+    }
+
+    @Test func aFolderCreatedInTheWindowGrewFromZeroWithOneSample() {
+        let sizes = [
+            BucketSize(time: 4000, path: "/new", bytes: 70, status: .ok, created: 3000),
+            // First measured in the window but older than it: no evidence of growth.
+            BucketSize(time: 4000, path: "/old", bytes: 80, status: .ok, created: 100),
+            BucketSize(time: 4000, path: "/unknown", bytes: 90, status: .ok),
+            // An update replaces an app bundle with a new folder.
+            BucketSize(time: 4000, path: "/Applications/A.app", bytes: 60, status: .ok, created: 3000),
+        ]
+        let report = GrowthReport.compute(window: 3600, now: 5000, sizes: sizes, disk: [])
+        #expect(report.buckets == [BucketGrowth(path: "/new", startBytes: 0, endBytes: 70)])
+        // Outside the window it was created in, one sample says nothing.
+        #expect(GrowthReport.compute(window: 3600, now: 7000, sizes: sizes, disk: []).buckets.isEmpty)
+    }
+
+    @Test func aNewFolderCountsFromZeroEvenWhenFirstMeasuredPartWayThrough() {
+        let sizes = [
+            BucketSize(time: 100, path: "/new", bytes: 30, status: .ok, created: 90),
+            BucketSize(time: 3000, path: "/new", bytes: 70, status: .ok),
+        ]
+        let report = GrowthReport.compute(window: 3600, now: 3600, sizes: sizes, disk: disk(100, 30))
+        #expect(report.buckets == [BucketGrowth(path: "/new", startBytes: 0, endBytes: 70)])
+    }
+
+    @Test func aDeletedFolderCountsAsEmpty() {
+        let sizes = [
+            BucketSize(time: 100, path: "/new", bytes: 70, status: .ok, created: 90),
+            BucketSize(time: 3000, path: "/new", bytes: 0, status: .missing),
+            BucketSize(time: 100, path: "/old", bytes: 50, status: .ok),
+            BucketSize(time: 3000, path: "/old", bytes: 0, status: .missing),
+        ]
+        let report = GrowthReport.compute(window: 3600, now: 3600, sizes: sizes, disk: [])
+        #expect(report.buckets.map(\.path) == ["/new", "/old"])
+        #expect(report.buckets.map(\.change) == [0, -50])
+    }
+
+    @Test func aNewInnerFolderSurvivesAnOuterOneThatDidNotGrow() {
+        let outer = BucketGrowth(path: "/p", startBytes: 100, endBytes: 100)
+        let inner = BucketGrowth(path: "/p/x/target", startBytes: 0, endBytes: 90)
+        #expect(GrowthReport.removingNested([outer, inner]).map(\.path) == ["/p/x/target"])
+    }
+
     @Test func nestedBucketsAreNotCountedTwice() {
         let outer = BucketGrowth(path: "/a", startBytes: 0, endBytes: 100)
         let inner = BucketGrowth(path: "/a/b", startBytes: 0, endBytes: 90)
@@ -44,7 +93,7 @@ import Testing
                 let inner = buckets.filter { $0.path != outer.path && $0.path.hasPrefix(outer.path + "/") }
                 guard !inner.isEmpty else { continue }
                 let innerGrowth = inner.map(\.change).filter { $0 > 0 }.reduce(0, +)
-                if outer.change > 0, Double(innerGrowth) >= Double(outer.change) * 0.8 {
+                if innerGrowth > 0, Double(innerGrowth) >= Double(max(outer.change, 0)) * 0.8 {
                     result.removeAll { $0.path == outer.path }
                 } else {
                     result.removeAll { b in inner.contains { $0.path == b.path } }

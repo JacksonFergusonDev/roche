@@ -4,6 +4,7 @@ What changed in each release of Roche, for people using it. Add entries under Un
 
 ## Unreleased
 
+- Disk growth now includes folders created during the period, even after a single measurement, and stops counting folders that have since been deleted.
 - Roche measures new, busy folders soon after they appear, such as the build folders of a new checkout, even while many other folders keep changing.
 - Roche keeps measuring other folders when one folder suddenly takes longer to size.
 - See the biggest measured caches and tool storage in the Disk view and `rochectl disk`, even when they haven't grown lately. You can copy scoped cleanup commands for Cargo worktrees, uv, Homebrew, OrbStack and Docker, npm, pnpm and prek.

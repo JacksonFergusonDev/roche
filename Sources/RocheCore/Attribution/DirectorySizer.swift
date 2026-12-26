@@ -12,6 +12,8 @@ public struct SizeResult: Codable, Sendable, Equatable {
     /// Directories that couldn't be opened (EPERM, EACCES), usually for want of Full Disk Access.
     public var unreadableDirectories: Int
     public var elapsed: TimeInterval
+    /// When the folder at `path` itself was created (its birth time), if the file system records one.
+    public var created: TimeInterval? = nil
 }
 
 /// Measures allocated size of a directory tree.
@@ -41,6 +43,7 @@ public struct SizingWalk: Sendable {
     public private(set) var unreadable = 0
     public private(set) var elapsed: TimeInterval = 0
     public private(set) var missing = false
+    public private(set) var created: TimeInterval?
     /// Directories never to enter, such as ones a watchdog found a walk stuck in. They're left out of the size.
     public var skipping: Set<String> = []
     private var pending: [String]
@@ -63,7 +66,7 @@ public struct SizingWalk: Sendable {
             if missing { .missing } else if !isFinished { .partial } else if unreadable > 0 { .unreadable } else { .ok }
         return SizeResult(
             path: path, bytes: bytes, files: files, directories: directories, status: status,
-            unreadableDirectories: unreadable, elapsed: elapsed)
+            unreadableDirectories: unreadable, elapsed: elapsed, created: created)
     }
 
     /// Walks until finished or until `deadline` passes. Returns true when finished.
@@ -110,6 +113,12 @@ public struct SizingWalk: Sendable {
         }
         defer { close(fd) }
         directories += 1
+        if directory == path {
+            var info = stat()
+            if fstat(fd, &info) == 0, info.st_birthtimespec.tv_sec > 0 {
+                created = TimeInterval(info.st_birthtimespec.tv_sec)
+            }
+        }
 
         var request = attrlist()
         request.bitmapcount = u_short(ATTR_BIT_MAP_COUNT)
