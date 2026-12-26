@@ -22,6 +22,7 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 ## Unresolved
 
+- The CPU guard caused the hour-long gaps in folder measuring up to 2026-12-25 and now pauses sizing only when sizing is the cost ([guardrails](engineering/decisions/guardrails.md)). Roche can still be over 2% during file event storms; after installing this build, check `/usr/bin/log show` for "not pausing sizing". The menu's [health note](engineering/decisions/health.md) hasn't been checked by eye.
 - The thrashing recording uses the memory hog, the worst case. Real-app thrashing may be milder; record one if alerts seem late or missing.
 - Without Full Disk Access, guarded folders are skipped and the Trash and some container caches are reported as unreadable. This Mac now has Full Disk Access.
 - A disk alert could stay quiet through repeated drops to critical free space. The [December incident replay](engineering/disk-alert-reliability-plan.md) now verifies the independent critical warning in the implementation branch. Verify notification delivery with Focus on the installed build before closing the incident.

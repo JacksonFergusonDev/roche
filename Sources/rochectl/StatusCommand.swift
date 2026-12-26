@@ -21,7 +21,7 @@ struct Status: AsyncParsableCommand {
     }
 
     func run() async throws {
-        guard let store = try database.openExisting() else { return }
+        guard let store = try await database.openForReading() else { return }
         let now = Date().timeIntervalSince1970
         let disk = try await store.diskSamples(since: now - 3600)
         let payload = Payload(

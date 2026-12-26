@@ -52,6 +52,7 @@ final class AppModel {
     private(set) var monitor: Monitor?
     private var attributor: Attributor?
     private var terminationObserver: NSObjectProtocol?
+    private var lastNotificationCheck: TimeInterval = 0
     private let log = Logger(subsystem: Roche.logSubsystem, category: "app")
     private static let settingsKey = "settings"
 
@@ -64,9 +65,7 @@ final class AppModel {
     func start() async {
         // After first-run setup, ask for notifications if macOS hasn't asked yet (no prompt otherwise). On first run
         // the setup window asks instead, next to the other permissions.
-        if UserDefaults.standard.bool(forKey: Self.setupShownKey) {
-            Task { notificationsAllowed = await notifier.requestAuthorization() }
-        }
+        let asksForNotifications = UserDefaults.standard.bool(forKey: Self.setupShownKey)
         let heartbeat = Heartbeat()
         StallWatcher.shared.watch(heartbeat)
         let monitor = Monitor(
@@ -76,6 +75,9 @@ final class AppModel {
             onAlert: { [weak self] alert in await self?.notifier.post(alert) ?? false }
         )
         self.monitor = monitor
+        if asksForNotifications {
+            Task { await setNotificationsAllowed(await notifier.requestAuthorization()) }
+        }
         await monitor.start()
         let attributor = Attributor(monitor: monitor, heartbeat: heartbeat)
         self.attributor = attributor
@@ -101,17 +103,29 @@ final class AppModel {
 
     private func apply(_ snapshot: MonitorSnapshot) {
         self.snapshot = snapshot
+        // Notifications can be turned off in System Settings while Roche runs; look again once an hour.
+        let now = Date().timeIntervalSince1970
+        guard now - lastNotificationCheck >= 3600,
+            UserDefaults.standard.bool(forKey: Self.setupShownKey)
+        else { return }
+        lastNotificationCheck = now
+        Task { await setNotificationsAllowed(await notifier.isAuthorized()) }
+    }
+
+    private func setNotificationsAllowed(_ allowed: Bool) async {
+        notificationsAllowed = allowed
+        await monitor?.setNotificationsAllowed(allowed)
     }
 
     func refreshPermissions() async {
-        notificationsAllowed = await notifier.isAuthorized()
+        await setNotificationsAllowed(await notifier.isAuthorized())
         loginItemEnabled = LoginItem.isEnabled
         fullDiskAccess = FolderAccess.probeFullDiskAccess()
     }
 
     /// Asks for notification permission; once you've answered macOS's prompt, opens the setting instead.
     func requestNotifications() async {
-        notificationsAllowed = await notifier.requestAuthorization()
+        await setNotificationsAllowed(await notifier.requestAuthorization())
         if !notificationsAllowed { SystemActions.openNotificationSettings() }
     }
 
@@ -167,7 +181,7 @@ final class AppModel {
     func sendTestNotifications() async {
         sendingTest = true
         defer { sendingTest = false }
-        if !notificationsAllowed { notificationsAllowed = await notifier.requestAuthorization() }
+        if !notificationsAllowed { await setNotificationsAllowed(await notifier.requestAuthorization()) }
         guard let monitor else { return }
         for alert in await monitor.testAlerts() {
             await notifier.post(alert, test: true)

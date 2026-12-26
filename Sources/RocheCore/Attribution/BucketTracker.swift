@@ -28,6 +28,8 @@ public struct BucketTracker: Sendable {
             return now - created < Self.youngFor
         }
         public var eventsSinceSized = 0
+        /// When the folder first changed after it was last sized.
+        public var changedSince: TimeInterval?
         public var isWatchlist = false
     }
 
@@ -65,7 +67,10 @@ public struct BucketTracker: Sendable {
             entries[size.path]?.created = size.created
         }
         for count in events where count.hour + 3600 > entries[count.path]?.lastSized ?? 0 {
+            let changed = max(count.hour, entries[count.path]?.lastSized ?? 0)
             entries[count.path, default: Entry()].eventsSinceSized += count.events
+            let earliest = min(entries[count.path]?.changedSince ?? changed, changed)
+            entries[count.path]?.changedSince = earliest
         }
     }
 
@@ -75,8 +80,9 @@ public struct BucketTracker: Sendable {
         return status == .unreadable && bytes == 0 ? nil : bytes
     }
 
-    public mutating func record(events: [String: Int]) {
+    public mutating func record(events: [String: Int], at time: TimeInterval = Date().timeIntervalSince1970) {
         for (bucket, count) in events {
+            if entries[bucket]?.changedSince == nil { entries[bucket, default: Entry()].changedSince = time }
             entries[bucket, default: Entry()].eventsSinceSized += count
             pendingEvents[bucket, default: 0] += count
         }
@@ -110,6 +116,36 @@ public struct BucketTracker: Sendable {
         entries[path, default: Entry()].lastSized = time
         entries[path]?.lastElapsed = elapsed
         entries[path]?.eventsSinceSized = 0
+        entries[path]?.changedSince = nil
+    }
+
+    /// How long a changed folder may wait, past when it was due, before it counts against Roche.
+    public static let behindAfter: TimeInterval = 30 * 60
+    /// Fewer waiting events than this say too little to matter.
+    public static let behindEvents = 1000
+
+    /// Whether measuring has fallen behind the changes: folders that have waited more than `behindAfter` past their
+    /// turn hold at least `behindEvents` events and at least half of all pending ones. Time before `awakeSince` (the
+    /// app's start or the last wake) doesn't count, and `excluding` leaves out folders Roche won't size at all.
+    public func isBehind(
+        now: TimeInterval, awakeSince: TimeInterval?, excluding: (String) -> Bool = { _ in false }
+    ) -> Bool {
+        var pending = 0
+        var waiting = 0
+        for (path, entry) in entries where entry.eventsSinceSized > 0 && !excluding(path) {
+            pending += entry.eventsSinceSized
+            guard var since = entry.changedSince else { continue }
+            if let last = entry.lastSized { since = max(since, last + changedInterval(entry)) }
+            if let awakeSince { since = max(since, awakeSince) }
+            if now - since > Self.behindAfter { waiting += entry.eventsSinceSized }
+        }
+        return waiting >= Self.behindEvents && waiting >= pending - waiting
+    }
+
+    /// How long after sizing a changed folder is due again.
+    private func changedInterval(_ entry: Entry) -> TimeInterval {
+        let interval = max(minimumInterval, entry.lastElapsed * costFactor)
+        return entry.isWatchlist ? min(watchlistInterval, interval) : interval
     }
 
     /// Buckets due for sizing at `now`, in priority order:
@@ -133,18 +169,17 @@ public struct BucketTracker: Sendable {
             }
             let priority = tier * 1_000_000 + min(entry.eventsSinceSized, 999_999)
 
-            let eventInterval = max(minimumInterval, entry.lastElapsed * costFactor)
             if entry.isWatchlist {
                 let interval: TimeInterval
                 if changed {
-                    interval = min(watchlistInterval, eventInterval)
+                    interval = changedInterval(entry)
                 } else {
                     interval = alwaysHourly.contains(path) ? watchlistInterval : quietWatchlistInterval
                 }
                 return since >= interval ? (path, priority) : nil
             }
             guard changed else { return nil }
-            return since >= eventInterval ? (path, priority) : nil
+            return since >= changedInterval(entry) ? (path, priority) : nil
         }
         .sorted { ($0.1, $1.0) > ($1.1, $0.0) }
         .map(\.0)

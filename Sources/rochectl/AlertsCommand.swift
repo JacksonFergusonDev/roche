@@ -13,7 +13,7 @@ struct Alerts: AsyncParsableCommand {
         guard let seconds = DurationParser.seconds(since) else {
             throw ValidationError("Can't read \(since). Use forms like 90m, 24h or 7d.")
         }
-        guard let store = try database.openExisting() else { return }
+        guard let store = try await database.openForReading() else { return }
         let alerts = try await store.alerts(since: Date().timeIntervalSince1970 - seconds)
         if output.json { return try Output.json(alerts) }
         if alerts.isEmpty {

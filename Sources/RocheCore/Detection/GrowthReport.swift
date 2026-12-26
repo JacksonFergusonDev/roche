@@ -36,6 +36,9 @@ public struct GrowthReport: Codable, Sendable, Equatable {
     public var freeDrop: Int64
     /// Buckets that couldn't be read fully in the window (for the Full Disk Access hint).
     public var unreadable: [String]
+    /// True when Roche hadn't measured folders recently, so what's listed can't say where the space went. Nil in
+    /// reports saved before this was recorded.
+    public var unmeasured: Bool?
 
     public init(window: TimeInterval, buckets: [BucketGrowth], freeDrop: Int64, unreadable: [String] = []) {
         self.window = window

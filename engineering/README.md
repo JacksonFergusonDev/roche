@@ -19,3 +19,4 @@ Notes for working on Roche. [SPEC.md](../SPEC.md) is the build contract.
   - [Recovering from stalls](decisions/self-recovery.md)
   - [Permissions without prompts](decisions/permissions.md)
   - [Guardrails](decisions/guardrails.md)
+  - [Saying when Roche is partly blind](decisions/health.md)

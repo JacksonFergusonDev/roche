@@ -25,6 +25,9 @@ struct MenuView: View {
             if let error = model.snapshot.storageError {
                 Notice(text: error, button: nil, action: {})
             }
+            if !model.snapshot.health.isEmpty {
+                HealthNote(checks: model.snapshot.health)
+            }
 
             switch model.section {
             case .overview: OverviewSection(model: model)
@@ -86,6 +89,23 @@ struct Notice: View {
     }
 }
 
+/// One quiet line about what's keeping Roche from seeing everything. Hovering lists the rest.
+struct HealthNote: View {
+    var checks: [HealthCheck]
+
+    var body: some View {
+        if let first = checks.first {
+            Label(text(first), systemImage: "info.circle")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .help(checks.map(text).joined(separator: "\n"))
+        }
+    }
+
+    private func text(_ check: HealthCheck) -> String {
+        [check.message, check.action].compactMap { $0 }.joined(separator: " ")
+    }
+}
+
 struct SectionTitle: View {
     var text: String
     var body: some View {
@@ -119,7 +139,7 @@ struct OverviewSection: View {
 
             SectionTitle(text: "Disk")
             DiskHeadline(snapshot: snapshot)
-            GrowthList(report: snapshot.growth, limit: 3)
+            GrowthList(report: snapshot.growth, limit: 3, notedElsewhere: snapshot.notesFolderGrowth)
 
             if !snapshot.recentAlerts.isEmpty {
                 SectionTitle(text: "Recent alerts")
@@ -226,6 +246,7 @@ struct AppIcon: View {
 struct GrowthList: View {
     var report: GrowthReport?
     var limit: Int
+    var notedElsewhere: Bool
 
     var body: some View {
         let growing = report?.meaningful.prefix(limit) ?? []
@@ -240,16 +261,18 @@ struct GrowthList: View {
             }
             .help(BucketNaming.abbreviate(bucket.path))
         }
-        if let report { GrowthCaption(report: report) }
+        if let report { GrowthCaption(report: report, notedElsewhere: notedElsewhere) }
     }
 }
 
 /// How much of the drop in free space the listed folders account for.
 struct GrowthCaption: View {
     var report: GrowthReport
+    /// Whether the menu's health note already says why folder growth may be missing.
+    var notedElsewhere: Bool
 
     var body: some View {
-        let text = report.summary(namingFolders: false).joined(separator: " ")
+        let text = report.summary(namingFolders: false, notedElsewhere: notedElsewhere).joined(separator: " ")
         if !text.isEmpty {
             Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -343,7 +366,7 @@ struct DiskSection: View {
                 if report.meaningful.isEmpty {
                     Text("No folder growth measured yet.").font(.callout).foregroundStyle(.secondary)
                 }
-                GrowthCaption(report: report)
+                GrowthCaption(report: report, notedElsewhere: snapshot.notesFolderGrowth)
                 if !model.fullDiskAccess && model.showFullDiskAccessHint {
                     Notice(
                         text:

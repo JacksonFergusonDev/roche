@@ -195,3 +195,71 @@ import Testing
         #expect(store.fileSize() > 0)
     }
 }
+
+@Suite struct ReadingStoreTests {
+    /// A database as an older Roche left it, with a row of each thing whose columns have changed since.
+    func database(version: Int, at url: URL) throws {
+        let database = try SQLiteDatabase(path: url.path)
+        try database.execute("PRAGMA journal_mode = WAL")
+        try Migrations.migrate(database, migrations: Array(Migrations.all.prefix(version)))
+        try database.execute("INSERT INTO buckets VALUES (1, '/a')")
+        try database.execute(
+            "INSERT INTO bucket_sizes (time, bucket_id, bytes, status) VALUES (100, 1, 5, 0)")
+    }
+
+    func version(of url: URL) throws -> Int {
+        try SQLiteDatabase(path: url.path, access: .readWrite).userVersion
+    }
+
+    @Test(arguments: [1, 2])
+    func readCommandsReadAnOlderDatabaseWithoutMigratingIt(schema: Int) async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.file("roche.sqlite")
+        try database(version: schema, at: url)
+        let store = try #require(try await Store.forReading(url))
+        // What status, disk, alerts and memory ask for.
+        #expect(try await store.tableCounts()["bucket_sizes"] == 1)
+        _ = try await store.allState()
+        _ = try await store.latestMemorySample()
+        _ = try await store.latestAppSample()
+        _ = try await store.latestDiskSample()
+        _ = try await store.diskSamples(since: 0)
+        _ = try await store.appSamples(since: 0)
+        _ = try await store.latestSnapshotCount()
+        _ = try await store.alerts(since: 0)
+        let expected = [BucketSize(time: 100, path: "/a", bytes: 5, status: .ok)]
+        #expect(try await store.bucketSizes(since: 0) == expected)
+        #expect(try await store.latestBucketSizes() == expected)
+        #expect(try version(of: url) == schema)
+        #expect(throws: StoreError.self) { try Store(maintaining: url) }
+        #expect(try version(of: url) == schema)
+    }
+
+    @Test func aNewerDatabaseIsRefused() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.file("roche.sqlite")
+        try database(version: Migrations.all.count, at: url)
+        try SQLiteDatabase(path: url.path).setUserVersion(Migrations.all.count + 1)
+        await #expect(throws: StoreError.self) { try await Store.forReading(url) }
+        #expect(throws: StoreError.self) { try Store(maintaining: url) }
+        #expect(try version(of: url) == Migrations.all.count + 1)
+    }
+
+    @Test func aCopyWithoutItsSidecarFilesCanBeRead() async throws {
+        let directory = try TemporaryDirectory()
+        // A name that needs escaping in a file: URI.
+        let url = directory.file("copy #1 100%?.sqlite")
+        try database(version: Migrations.all.count, at: url)
+        for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+        let store = try #require(try await Store.forReading(url))
+        #expect(try await store.latestBucketSizes().count == 1)
+    }
+
+    @Test func aFileWithNothingInItHasNoHistory() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.file("empty.sqlite")
+        try Data().write(to: url)
+        #expect(try await Store.forReading(url) == nil)
+        #expect(try Data(contentsOf: url).isEmpty)
+    }
+}
