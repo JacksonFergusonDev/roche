@@ -11,6 +11,7 @@ What changed in each release of Roche, for people using it. Add entries under Un
 - The menu shows one short line when something keeps Roche from seeing everything, such as folder measuring being paused or readings falling behind. It shows nothing when all is well.
 - `rochectl doctor` checks that Roche is running and can see what it should: up to date readings and folder sizes, Full Disk Access, paused or stuck folder measuring, notifications and the history database. It says what to do about anything that's wrong.
 - When Roche has fallen behind on measuring folders, disk alerts, the menu and `rochectl disk` say so, instead of saying it couldn't find what used the space.
+- Roche no longer reports that you have no local Time Machine snapshots when your Mac was too busy to answer.
 - Disk alerts say "Most of it" only when the named folders account for at least half of the lost space, and not far more than all of it. Otherwise they say what was found and why it doesn't add up, and leave out trivial changes. `rochectl disk` lists the same folders, with everything in `--json`.
 - Disk alerts, the menu and `rochectl disk` show a project's worktrees as one entry with their combined growth.
 - Disk growth now includes folders created during the period, even after a single measurement, and subtracts folders you have since deleted.
