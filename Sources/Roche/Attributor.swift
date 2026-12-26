@@ -35,6 +35,10 @@ actor Attributor {
     private var abandoned = 0
     private var quarantine = SizingQuarantine()
     private var passRunning = false
+    private var sizingState = SizingState()
+    private let startedAt = Date().timeIntervalSince1970
+    /// When a pass last measured or walked a folder.
+    private var lastProgress: TimeInterval = 0
 
     init(monitor: Monitor, heartbeat: Heartbeat) {
         self.monitor = monitor
@@ -53,6 +57,8 @@ actor Attributor {
         {
             quarantine = decoded
         }
+        await monitor.setFullDiskAccess(access.fullDiskAccess)
+        await reportSizing(pause: sizingPause())
         tracker.restore(
             await monitor.latestBucketSizes().filter { kept($0.path) },
             events: await monitor.bucketEvents(since: Date().timeIntervalSince1970 - 25 * 3600).filter { kept($0.path) }
@@ -101,18 +107,8 @@ actor Attributor {
     }
 
     private func receive(_ batch: FileEventBatch) {
-        var counts: [String: Int] = [:]
         let catalog = CacheCatalog(access: access)
-        var cargoTargets: [String: Bool] = [:]
-        for path in batch.paths {
-            let bucket = bucketing.bucket(for: path) { target in
-                if let known = cargoTargets[target] { return known }
-                let known = catalog.isCargoTarget(target)
-                cargoTargets[target] = known
-                return known
-            }
-            if let bucket { counts[bucket, default: 0] += 1 }
-        }
+        var counts = bucketing.counts(of: batch.paths, isCargoTarget: catalog.isCargoTarget)
         if batch.mustRescan {
             // Events were dropped; treat every watchlist folder as changed.
             for path in watchlist { counts[path, default: 0] += 1 }
@@ -133,15 +129,20 @@ actor Attributor {
             log.info("Full Disk Access \(latest.fullDiskAccess ? "granted" : "not granted")")
             apply(settings)
             await monitor.setCacheCatalog(CacheCatalog(access: access, brewCache: brewCache))
+            await monitor.setFullDiskAccess(access.fullDiskAccess)
         }
         let hour = (now / 3600).rounded(.down) * 3600
         let events = tracker.takePendingEvents().map { BucketEventCount(hour: hour, path: $0.key, events: $0.value) }
 
         var sizes: [BucketSize] = []
-        if let reason = sizingPauseReason() {
-            log.info("skipping sizing: \(reason, privacy: .public)")
+        let pause = sizingPause()
+        await reportSizing(pause: pause)
+        if let pause {
+            log.info("skipping sizing: \(pause.reason, privacy: .public)")
         } else {
             sizes = await sizeDue(now: now)
+            // A walk may have got stuck just now.
+            await reportSizing(pause: nil)
         }
 
         var snapshots: SnapshotCount?
@@ -158,14 +159,27 @@ actor Attributor {
 
     /// Why folder sizing should wait this pass, if it should: it's optional work, so it gives way to the battery, the
     /// Mac's temperature and Roche's own CPU budget.
-    private func sizingPauseReason() -> String? {
-        if heartbeat.optionalWorkPaused() { return "Roche's own CPU use was high" }
-        if PowerState.isLowBattery() { return "low battery" }
-        if ProcessInfo.processInfo.isLowPowerModeEnabled { return "Low Power Mode" }
-        if ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue {
-            return "the Mac is hot"
-        }
+    private func sizingPause() -> SizingPause? {
+        if heartbeat.optionalWorkPaused() { return .cpu }
+        if PowerState.isLowBattery() { return .lowBattery }
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return .lowPowerMode }
+        if ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue { return .heat }
         return nil
+    }
+
+    private func reportSizing(pause: SizingPause?) async {
+        let now = Date().timeIntervalSince1970
+        let behind = tracker.isBehind(now: now, awakeSince: max(startedAt, SystemState.lastWake() ?? 0)) {
+            quarantine.covers($0) || access.wouldPrompt($0)
+        }
+        // Both stay put while nothing changes, so the state is rarely written.
+        sizingState.backlog = Backlog(
+            since: behind ? sizingState.backlog?.since ?? now : nil,
+            progressing: behind && now - lastProgress <= 10 * 60)
+        sizingState.pause = pause
+        sizingState.stuckWalks = abandoned
+        sizingState.stopped = abandoned >= maximumAbandoned
+        await monitor.setSizing(sizingState, setAside: quarantine.paths.count)
     }
 
     /// Sizes due buckets within the pass budget. `SizingPass` shares it between folders never measured and folders
@@ -181,8 +195,8 @@ actor Attributor {
             now: now)
 
         let progress = SizingProgress()
-        let (active, passBudget, maximumWalks, skipping, limit) = (
-            walks, budget, maximumWalks, quarantine.paths.union(access.skipped), stuckLimit
+        let (active, passBudget, maximumWalks, skipping, limit, heartbeat) = (
+            walks, budget, maximumWalks, quarantine.paths.union(access.skipped), stuckLimit, heartbeat
         )
         let outcome = await Watchdog.run(
             name: "Roche sizing", isStuck: { progress.stuck(longerThan: limit) != nil },
@@ -192,12 +206,15 @@ actor Attributor {
                     walk.skipping = skipping
                     return walk
                 }
-                return SizingPass.run(
-                    plan: plan, active: active, budget: passBudget, maximumWalks: maximumWalks, progress: progress
-                ) { path in
-                    var walk = SizingWalk(path: path)
-                    walk.skipping = skipping
-                    return walk
+                return heartbeat.measuringSizing {
+                    SizingPass.run(
+                        plan: plan, active: active, budget: passBudget, maximumWalks: maximumWalks,
+                        progress: progress
+                    ) { path in
+                        var walk = SizingWalk(path: path)
+                        walk.skipping = skipping
+                        return walk
+                    }
                 }
             })
         guard let outcome else {
@@ -217,6 +234,7 @@ actor Attributor {
             return []
         }
         walks = outcome.unfinished
+        if !walks.isEmpty || !outcome.finished.isEmpty { lastProgress = now }
         if let deferred = outcome.deferredQuick { deferredQuick.insert(deferred) }
         let results = outcome.finished.map { finish($0, now: now) }
         log.debug(

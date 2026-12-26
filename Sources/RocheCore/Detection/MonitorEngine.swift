@@ -31,6 +31,10 @@ public struct MonitorEngine: Sendable {
     private var trendHistory: [DiskSample] = []
     private var swapUsed: UInt64 = 0
     private var bucketHistory: [BucketSize] = []
+    /// When a folder was last measured, for the health checks.
+    public private(set) var lastMeasured: TimeInterval?
+    /// Whether folder measuring is too far behind to explain a drop (`BucketTracker.isBehind`). The app sets this.
+    public var behind = false
     private var thrashingNotice: (time: TimeInterval, topKey: String?)?
     private var diskNotice: DiskMemory?
     private var criticalDisk = CriticalDiskNotice()
@@ -92,6 +96,7 @@ public struct MonitorEngine: Sendable {
         trendHistory = disk.map { Self.withoutSwap($0, swap: Self.swapUsed(at: $0.time, in: memory)) }
         if let last = memory.last { swapUsed = last.swapUsedBytes }
         bucketHistory = buckets
+        lastMeasured = buckets.map(\.time).max()
         latestApps = apps.last
         latestDisk = disk.last
         snapshotCount = snapshots
@@ -151,6 +156,7 @@ public struct MonitorEngine: Sendable {
     public mutating func ingest(_ sizes: [BucketSize]) {
         guard let newest = sizes.map(\.time).max() else { return }
         bucketHistory.append(contentsOf: sizes)
+        lastMeasured = max(lastMeasured ?? newest, newest)
         // Each folder's last size before that stays, as the starting point if it's deleted.
         let cutoff = newest - 25 * 3600
         var last: [String: TimeInterval] = [:]
@@ -197,7 +203,7 @@ public struct MonitorEngine: Sendable {
     }
 
     public func growthReport(window: TimeInterval, now: TimeInterval) -> GrowthReport {
-        GrowthReport.compute(window: window, now: now, sizes: bucketHistory, disk: diskHistory)
+        noted(GrowthReport.compute(window: window, now: now, sizes: bucketHistory, disk: diskHistory))
     }
 
     public func cacheUsage(window: TimeInterval, now: TimeInterval, catalog: CacheCatalog) -> [CacheUsage] {
@@ -205,7 +211,14 @@ public struct MonitorEngine: Sendable {
     }
 
     public func bestGrowthReport(now: TimeInterval) -> GrowthReport {
-        GrowthReport.best(now: now, sizes: bucketHistory, disk: diskHistory)
+        noted(GrowthReport.best(now: now, sizes: bucketHistory, disk: diskHistory))
+    }
+
+    /// `report` marked with whether folder measuring was keeping up well enough to explain it.
+    public func noted(_ report: GrowthReport) -> GrowthReport {
+        var report = report
+        report.unmeasured = behind
+        return report
     }
 
     /// Free space over the last `window` seconds, for a sparkline.

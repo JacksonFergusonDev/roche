@@ -39,6 +39,56 @@ import Testing
         #expect(bucketing.bucket(for: path) == bucket)
     }
 
+    @Test(arguments: [
+        ("/Users/x", nil),
+        ("/", nil),
+        ("", nil),
+        ("/Users/xavier/Developer/a/b", "/Users/xavier/Developer"),
+        ("/Users/x//Downloads///f/", "/Users/x/Downloads"),
+        ("/Users/x/Developer/app/node_modules/dep", "/Users/x/Developer/app/node_modules"),
+        ("/Users/x/Developer/caf\u{e9}/src", "/Users/x/Developer/caf\u{e9}"),
+        ("/private/tmp/a/b", "/private/tmp"),
+        ("/System/Volumes/Data/Applications/Tool.app/Contents/x", "/Applications/Tool.app"),
+    ])
+    func unusualPaths(path: String, bucket: String?) {
+        #expect(bucketing.bucket(for: path) == bucket)
+    }
+
+    @Test func aBatchCountsRepeatsAndChecksEachCargoTargetOnce() {
+        var checked: [String] = []
+        let target = "/Users/x/Developer/app/target"
+        let counts = bucketing.counts(of: [
+            target + "/debug/a/", target + "/debug/a/", target + "/debug/b/", "/Users/x/Downloads/f", "/Volumes/y",
+        ]) {
+            checked.append($0)
+            return true
+        }
+        #expect(counts == [target: 3, "/Users/x/Downloads": 1])
+        #expect(checked == [target])
+    }
+
+    @Test func realFileEventsArriveAsPaths() async throws {
+        let directory = try TemporaryDirectory()
+        let source = FSEventStreamSource(root: directory.url.path, latency: 0.05)
+        let (stream, continuation) = AsyncStream.makeStream(of: FileEventBatch.self)
+        #expect(source.start(since: nil) { continuation.yield($0) })
+        defer { source.stop() }
+        let folder = directory.url.appendingPathComponent("caf\u{e9} folder")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data([1]).write(to: folder.appendingPathComponent("file"))
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(10))
+            continuation.finish()
+        }
+        defer { timeout.cancel() }
+        var seen = false
+        for await batch in stream where batch.paths.contains(where: { $0.contains(" folder") }) {
+            seen = true
+            break
+        }
+        #expect(seen)
+    }
+
     @Test func ignoresRochesOwnFilesAndSystemIndexes() {
         #expect(bucketing.bucket(for: "/Users/x/Library/Application Support/Roche") == nil)
         #expect(bucketing.bucket(for: "/System/Volumes/Data/.fseventsd") == nil)

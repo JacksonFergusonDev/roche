@@ -28,16 +28,26 @@ extension GrowthReport {
 
     /// Sentences about the drop and what accounts for it. An alert names the folders; the menu and `rochectl disk`
     /// list them next to this text, so they leave the names out.
-    public func summary(namingFolders: Bool) -> [String] {
+    /// With `notedElsewhere`, something beside this text already says Roche can't account for the space, so it
+    /// doesn't repeat that or claim to have looked and found nothing.
+    public func summary(namingFolders: Bool, notedElsewhere: Bool = false) -> [String] {
         let span = Format.window(window)
         let named = meaningful.prefix(Self.namedFolders)
         let names = named.map { "\($0.displayName) \(Format.diskChange($0.change))" }.joined(separator: ", ")
+        let stale = unmeasured == true && !notedElsewhere
         guard freeDrop >= Self.smallestDrop else {
-            return namingFolders && !named.isEmpty ? ["Grew in the last \(span): \(names)."] : []
+            var sentences = namingFolders && !named.isEmpty ? ["Grew in the last \(span): \(names)."] : []
+            if stale { sentences.append("Roche hasn't measured folders recently.") }
+            return sentences
         }
         var sentences = ["Free space fell \(Format.disk(Double(freeDrop))) in the last \(span)."]
         if named.isEmpty {
-            sentences.append("Roche couldn't find which folders used the space.")
+            if notedElsewhere { return sentences }
+            sentences.append(
+                stale
+                    ? "Roche hasn't measured folders recently, so it can't say what used the space."
+                    : "Roche couldn't find which folders used the space.")
+            return sentences
         } else if explainsMostOfDrop {
             sentences.append(
                 namingFolders ? "Most of it: \(names)." : "The largest folders listed account for most of it.")
@@ -48,6 +58,7 @@ extension GrowthReport {
             if namingFolders { sentences.append("Found growing: \(names).") }
             sentences.append("Most of the drop isn't accounted for.")
         }
+        if stale { sentences.append("Roche hasn't measured folders recently, so this may be out of date.") }
         return sentences
     }
 }

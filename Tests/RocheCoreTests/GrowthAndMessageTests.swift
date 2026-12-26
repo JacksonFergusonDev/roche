@@ -384,6 +384,40 @@ import Testing
         #expect(message.actionTitles == ["Show details", "Snooze 1 hour"])
     }
 
+    @Test func staleMeasurementsAreSaidRatherThanNotFound() {
+        var nothing = report(drop: 14_000_000_000, [])
+        nothing.unmeasured = true
+        #expect(
+            MessageWriter().message(for: diskAlert(nothing)).body
+                == "6.2 GB free of 500 GB. Free space fell 14 GB in the last 3 hours. Roche hasn't measured folders recently, so it can't say what used the space."
+        )
+        // Beside a note that already says so, the caption neither repeats it nor claims to have looked.
+        #expect(
+            nothing.summary(namingFolders: false, notedElsewhere: true) == [
+                "Free space fell 14 GB in the last 3 hours."
+            ]
+        )
+
+        var partial = report(drop: 10_000_000_000, [("A", 8_000_000_000)])
+        partial.unmeasured = true
+        #expect(
+            partial.summary(namingFolders: true).suffix(2) == [
+                "Most of it: A +8.0 GB.", "Roche hasn't measured folders recently, so this may be out of date.",
+            ])
+
+        var small = report(drop: 0, [])
+        small.unmeasured = true
+        #expect(small.summary(namingFolders: true) == ["Roche hasn't measured folders recently."])
+    }
+
+    @Test func theEngineMarksReportsWhileMeasuringIsBehind() {
+        var engine = MonitorEngine()
+        #expect(engine.bestGrowthReport(now: 1000).unmeasured == false)
+        engine.behind = true
+        #expect(engine.bestGrowthReport(now: 1000).unmeasured == true)
+        #expect(engine.growthReport(window: 3600, now: 1000).unmeasured == true)
+    }
+
     @Test func withoutADropNothingIsClaimedToExplainIt() {
         let grown = diskAlert(report(drop: 0, [("A", 2_000_000_000), ("B", 50_000_000)]))
         #expect(

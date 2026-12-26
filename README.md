@@ -75,6 +75,7 @@ Roche sends one notification per episode. It reminds you if swapping goes on for
 | Command | What it shows |
 | --- | --- |
 | `rochectl sample` | One live reading of memory, top apps and disk |
+| `rochectl doctor` | Whether Roche can see what it should, and what to do if not. Exits with status 1 when there's a problem |
 | `rochectl status` | What the app has recorded: latest samples, detector states, the disk forecast |
 | `rochectl memory --top 10` | Apps by memory, with growth over 15 and 60 minutes |
 | `rochectl disk --window 3h` | Free space history, forecast, folder growth and measured caches |

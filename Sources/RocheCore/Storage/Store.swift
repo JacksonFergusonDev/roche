@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 /// How long each kind of data is kept. SPEC.md's defaults.
 public struct Retention: Sendable, Equatable {
@@ -130,6 +131,17 @@ public struct PruneReport: Codable, Sendable, Equatable {
     public var hoursRolledUp: Int
 }
 
+public enum StoreError: Error, CustomStringConvertible, Sendable {
+    case newerSchema, olderSchema
+
+    public var description: String {
+        switch self {
+        case .newerSchema: "This database was written by a newer version of Roche. Update rochectl."
+        case .olderSchema: "This database is from an older version of Roche. Open the latest Roche to update it."
+        }
+    }
+}
+
 /// The Roche database. All access is serialized on this actor, off the main actor.
 public actor Store {
     public nonisolated let url: URL
@@ -153,7 +165,76 @@ public actor Store {
         try Migrations.migrate(database)
     }
 
+    /// Opens an existing database to look at it: nothing is created, migrated or written. Older schemas can be read;
+    /// check `schemaVersion` for newer ones.
+    public init(readingOnly url: URL) throws {
+        self.url = url
+        do {
+            database = try Self.open(url.path, access: .readOnly)
+        } catch let error as SQLiteError where error.code == SQLITE_CANTOPEN {
+            // A WAL database without its sidecar files, such as a copy, can't be opened read only. It's safe to read
+            // as it is only when there's no log that might hold newer data.
+            let log = try? FileManager.default.attributesOfItem(atPath: url.path + "-wal")[.size] as? UInt64
+            guard (log ?? 0) == 0 else { throw error }
+            database = try Self.open(url.path, access: .immutable)
+        }
+    }
+
+    /// Opens an existing database whose schema this build writes, to change its contents. It never migrates: that's
+    /// the app's job.
+    public init(maintaining url: URL) throws {
+        self.url = url
+        database = try Self.open(url.path, access: .readWrite)
+        let version = database.userVersion
+        if version > Migrations.all.count { throw StoreError.newerSchema }
+        if version < Migrations.all.count { throw StoreError.olderSchema }
+        try database.execute("PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;")
+    }
+
+    /// The store `rochectl`'s read commands use: nil when nothing has been recorded in the file, and an error when a
+    /// newer Roche wrote it.
+    public static func forReading(_ url: URL) async throws -> Store? {
+        let store = try Store(readingOnly: url)
+        let version = await store.schemaVersion
+        if version > latestSchemaVersion { throw StoreError.newerSchema }
+        return version == 0 ? nil : store
+    }
+
+    private static func open(_ path: String, access: SQLiteDatabase.Access) throws -> SQLiteDatabase {
+        let database = try SQLiteDatabase(path: path, access: access)
+        // Opening is lazy, so read something now to find a file that can't be read.
+        try database.execute("SELECT count(*) FROM sqlite_master")
+        return database
+    }
+
+    /// `elapsed` and `created` for a size query, NULL in a database from before they were added.
+    private var sizeColumns: String {
+        let version = database.userVersion
+        return "\(version >= 2 ? "s.elapsed" : "NULL"), \(version >= 3 ? "s.created" : "NULL")"
+    }
+
     public var schemaVersion: Int { database.userVersion }
+
+    /// The schema version this build writes.
+    public static var latestSchemaVersion: Int { Migrations.all.count }
+
+    /// What `PRAGMA quick_check` finds wrong, empty when nothing. It reads the whole database, so only `rochectl`
+    /// runs it.
+    public func integrityProblems() throws -> [String] {
+        let rows = try database.prepare("PRAGMA quick_check(10)").rows { $0.text(0) }
+        return rows == ["ok"] ? [] : rows
+    }
+
+    public func latestMeasurementTime() throws -> TimeInterval? {
+        try database.prepare("SELECT max(time) FROM bucket_sizes").first { $0.isNull(0) ? nil : $0.double(0) } ?? nil
+    }
+
+    /// File events counted in the hours that reach past `since`.
+    public func eventCount(since: TimeInterval) throws -> Int {
+        let statement = try database.prepare("SELECT total(events) FROM fsevent_buckets WHERE hour > ?")
+        try statement.bind([.double(since - 3600)])
+        return try statement.first { $0.int(0) } ?? 0
+    }
 
     // MARK: Writing
 
@@ -362,7 +443,7 @@ public actor Store {
     public func bucketSizes(since: TimeInterval, until: TimeInterval = .infinity) throws -> [BucketSize] {
         let statement = try database.prepare(
             """
-            SELECT s.time, b.path, s.bytes, s.status, s.elapsed, s.created FROM bucket_sizes s JOIN buckets b ON b.id = s.bucket_id
+            SELECT s.time, b.path, s.bytes, s.status, \(sizeColumns) FROM bucket_sizes s JOIN buckets b ON b.id = s.bucket_id
             WHERE s.time >= ? AND s.time <= ? ORDER BY s.time
             """)
         try statement.bind([.double(since), .double(until)])
@@ -379,7 +460,7 @@ public actor Store {
     public func latestBucketSizes(before: TimeInterval = .infinity) throws -> [BucketSize] {
         let statement = try database.prepare(
             """
-            SELECT s.time, b.path, s.bytes, s.status, s.elapsed, s.created FROM bucket_sizes s JOIN buckets b ON b.id = s.bucket_id
+            SELECT s.time, b.path, s.bytes, s.status, \(sizeColumns) FROM bucket_sizes s JOIN buckets b ON b.id = s.bucket_id
             WHERE s.time = (SELECT MAX(time) FROM bucket_sizes WHERE bucket_id = s.bucket_id AND time < ?)
             """)
         try statement.bind([.double(before)])

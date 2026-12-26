@@ -85,34 +85,49 @@ public struct NotificationBudget: Sendable {
 public struct SelfBudget: Sendable {
     public enum Decision: Equatable, Sendable {
         case ok
-        /// CPU use has been high; stop optional work (folder sizing) for a while.
-        case shedLoad(averageCPU: Double)
+        /// CPU use has been high and folder sizing is much of why; stop it for `pauseDuration`.
+        case shedLoad(averageCPU: Double, sizingCPU: Double)
+        /// CPU use has been high but pausing sizing wouldn't fix it, or it's already paused. Only worth a log line.
+        case overBudget(averageCPU: Double, sizingCPU: Double)
         /// Memory has grown past anything Roche should need, most likely a leak; start fresh.
         case relaunch(footprint: UInt64)
     }
 
-    /// Average CPU over `cpuWindow` above which optional work stops. Four times the 0.5% goal, so normal variation and
+    /// Average CPU over `cpuWindow` above which Roche is over budget. Four times the 0.5% goal, so normal variation and
     /// a first-run sizing backlog don't trip it.
     public var cpuLimit = 0.02
     public var cpuWindow: TimeInterval = 10 * 60
+    /// Sizing's pass budget allows about 0.42% of a core. Below this it's doing what it was designed to, and pausing it
+    /// would cost Roche its view of the disk for little gain.
+    public var sizingLimit = 0.006
+    public var pauseDuration: TimeInterval = 3600
     /// Five times the 50 MB goal.
     public var footprintLimit: UInt64 = 250 * 1024 * 1024
-    private var samples: [(uptime: TimeInterval, cpu: TimeInterval)] = []
+    private var samples: [(uptime: TimeInterval, cpu: TimeInterval, sizing: TimeInterval)] = []
+    private var pausedUntil: TimeInterval = 0
 
     public init() {}
 
-    /// Records a reading: `uptime` in awake seconds, `cpu` as total CPU seconds used so far.
-    public mutating func record(uptime: TimeInterval, cpu: TimeInterval, footprint: UInt64) -> Decision {
+    /// Records a reading: `uptime` in awake seconds, `cpu` as total CPU seconds used so far, and `sizing` as how many
+    /// of those went on sizing folders.
+    public mutating func record(
+        uptime: TimeInterval, cpu: TimeInterval, sizing: TimeInterval, footprint: UInt64
+    ) -> Decision {
         if footprint > footprintLimit { return .relaunch(footprint: footprint) }
-        samples.append((uptime, cpu))
+        samples.append((uptime, cpu, sizing))
         samples.removeAll { $0.uptime < uptime - cpuWindow - 1 }
         guard let first = samples.first, uptime - first.uptime >= cpuWindow * 0.9 else { return .ok }
-        let average = (cpu - first.cpu) / (uptime - first.uptime)
-        if average > cpuLimit {
-            // Start a fresh window, so one high stretch sheds load once rather than every minute.
-            samples = [(uptime, cpu)]
-            return .shedLoad(averageCPU: average)
+        let span = uptime - first.uptime
+        let average = (cpu - first.cpu) / span
+        guard average > cpuLimit else { return .ok }
+        // Start a fresh window, so one high stretch is reported once rather than every minute.
+        samples = [(uptime, cpu, sizing)]
+        let sizingAverage = (sizing - first.sizing) / span
+        // Sizing must be over its own budget and at least half of what's over the limit.
+        guard uptime >= pausedUntil, sizingAverage > max(sizingLimit, (average - cpuLimit) / 2) else {
+            return .overBudget(averageCPU: average, sizingCPU: sizingAverage)
         }
-        return .ok
+        pausedUntil = uptime + pauseDuration
+        return .shedLoad(averageCPU: average, sizingCPU: sizingAverage)
     }
 }

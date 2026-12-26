@@ -28,8 +28,10 @@ struct Memory: AsyncParsableCommand {
         let groups = AppGrouping.topGroups(processes, limit: top)
         let current = AppSample(time: now, groups: groups, skippedProcesses: skipped)
         let history: [AppSample]
-        if FileManager.default.fileExists(atPath: database.url.path) {
-            history = try await Store(url: database.url).appSamples(since: now - 3600 - 600)
+        if FileManager.default.fileExists(atPath: database.url.path),
+            let store = try await Store.forReading(database.url)
+        {
+            history = try await store.appSamples(since: now - 3600 - 600)
         } else {
             history = []
         }

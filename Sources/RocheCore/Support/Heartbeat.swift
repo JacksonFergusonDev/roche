@@ -28,6 +28,21 @@ public final class Heartbeat: Sendable {
     /// Uptime until which optional work (folder sizing) is paused because Roche has been using too much CPU.
     private let pausedUntil = Mutex<UInt64>(0)
 
+    private let sizing = Mutex<TimeInterval>(0)
+
+    /// CPU seconds spent sizing folders since launch, so the CPU guard can tell sizing from everything else.
+    public var sizingCPU: TimeInterval { sizing.withLock { $0 } }
+
+    /// Runs `work` and counts the calling thread's CPU time toward sizing.
+    public func measuringSizing<T>(_ work: () -> T) -> T {
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        defer {
+            let used = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9
+            sizing.withLock { $0 += used }
+        }
+        return work()
+    }
+
     public init(now: UInt64 = DispatchTime.now().uptimeNanoseconds) {
         beats = Mutex(Dictionary(uniqueKeysWithValues: Component.allCases.map { ($0, now) }))
     }
