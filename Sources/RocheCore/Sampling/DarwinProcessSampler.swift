@@ -39,7 +39,10 @@ public final class DarwinProcessSampler: ProcessSampler, Sendable {
                     skipped += 1
                     continue
                 }
-                records.append(ProcessRecord(pid: pid, path: path, footprintBytes: usage.ri_phys_footprint))
+                records.append(
+                    ProcessRecord(
+                        pid: pid, path: path, footprintBytes: usage.ri_phys_footprint,
+                        startAbsTime: usage.ri_proc_start_abstime))
             }
             pathCache = pathCache.filter { seen.contains($0.key) }
         }
