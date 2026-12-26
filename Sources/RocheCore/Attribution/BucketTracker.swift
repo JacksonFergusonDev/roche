@@ -13,6 +13,20 @@ public struct BucketTracker: Sendable {
     public struct Entry: Codable, Sendable, Equatable {
         public var lastSized: TimeInterval?
         public var lastElapsed: TimeInterval = 0
+        /// The size at the last measurement, zero when the folder was missing.
+        /// Nil when unknown, such as a folder that couldn't be read at all.
+        public var lastBytes: UInt64?
+        /// The creation time of a folder that held nothing before Roche first measured it, while it's the same folder.
+        public var created: TimeInterval?
+
+        /// How long after its creation such a folder still counts as new, since it's probably still filling up.
+        public static let youngFor: TimeInterval = 3 * 3600
+
+        /// Never measured, or created so recently that one measurement says little about it.
+        public func isNew(at now: TimeInterval) -> Bool {
+            guard lastSized != nil, let created else { return lastSized == nil }
+            return now - created < Self.youngFor
+        }
         public var eventsSinceSized = 0
         public var isWatchlist = false
     }
@@ -47,10 +61,18 @@ public struct BucketTracker: Sendable {
             entries[size.path, default: Entry()].lastSized = size.time
             // Rows from before sizing time was stored count as a second, so they aren't treated as quick until measured.
             entries[size.path]?.lastElapsed = size.elapsed ?? 1
+            entries[size.path]?.lastBytes = Self.knownBytes(size.bytes, size.status)
+            entries[size.path]?.created = size.created
         }
         for count in events where count.hour + 3600 > entries[count.path]?.lastSized ?? 0 {
             entries[count.path, default: Entry()].eventsSinceSized += count.events
         }
+    }
+
+    private static func knownBytes(_ bytes: UInt64, _ status: BucketStatus) -> UInt64? {
+        if status == .missing { return 0 }
+        // Nothing read of an unreadable folder says nothing about what's in it.
+        return status == .unreadable && bytes == 0 ? nil : bytes
     }
 
     public mutating func record(events: [String: Int]) {
@@ -66,6 +88,24 @@ public struct BucketTracker: Sendable {
         return pendingEvents
     }
 
+    /// Records a finished walk and returns the row to store. The folder's creation time goes with it only when nothing
+    /// was in the folder the last time Roche looked, or Roche never had: a first measurement by itself is no evidence
+    /// of growth, and a folder deleted and recreated since it held something didn't necessarily start from nothing.
+    /// Later measurements of the same folder keep it.
+    public mutating func record(_ result: SizeResult, at time: TimeInterval) -> BucketSize {
+        let entry = entries[result.path]
+        let sawNothing = entry?.lastSized == nil || entry?.lastBytes == 0
+        let sameFolder = entry?.created != nil && entry?.created == result.created
+        let bytes = result.status == .missing ? 0 : result.bytes
+        let created = (sawNothing || sameFolder) && result.status != .missing ? result.created : nil
+        sized(result.path, at: time, elapsed: result.elapsed)
+        entries[result.path]?.lastBytes = Self.knownBytes(bytes, result.status)
+        entries[result.path]?.created = created
+        return BucketSize(
+            time: time, path: result.path, bytes: bytes, status: result.status, elapsed: result.elapsed,
+            created: created)
+    }
+
     public mutating func sized(_ path: String, at time: TimeInterval, elapsed: TimeInterval) {
         entries[path, default: Entry()].lastSized = time
         entries[path]?.lastElapsed = elapsed
@@ -74,10 +114,11 @@ public struct BucketTracker: Sendable {
 
     /// Buckets due for sizing at `now`, in priority order:
     /// 1. priority watchlist folders without a recent baseline;
-    /// 2. folders sized before that changed since (a second size is what turns into growth), and always-hourly ones;
-    /// 3. folders never sized that have changes;
+    /// 2. always-hourly folders;
+    /// 3. folders with changes;
     /// 4. never-sized or quiet watchlist folders.
-    /// Within a tier, more events go first.
+    /// Within a tier, more events go first. Folders never sized and folders sized before are ranked together here;
+    /// `SizingPass` keeps a share of each pass for both, so neither can crowd out the other.
     public func due(now: TimeInterval) -> [String] {
         entries.compactMap { path, entry -> (String, Int)? in
             let since = entry.lastSized.map { now - $0 } ?? .infinity
@@ -85,10 +126,10 @@ public struct BucketTracker: Sendable {
             let tier: Int
             if entry.isWatchlist, since >= quietWatchlistInterval, priorityWatchlist.contains(path) {
                 tier = 4
-            } else if changed {
-                tier = entry.lastSized != nil ? 3 : 2
+            } else if alwaysHourly.contains(path) {
+                tier = 3
             } else {
-                tier = alwaysHourly.contains(path) ? 3 : 1
+                tier = changed ? 2 : 1
             }
             let priority = tier * 1_000_000 + min(entry.eventsSinceSized, 999_999)
 

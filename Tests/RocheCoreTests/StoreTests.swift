@@ -34,6 +34,24 @@ import Testing
         #expect(try await store.latestBucketSizes() == [BucketSize(time: 5, path: "/a", bytes: 100, status: .ok)])
     }
 
+    @Test func sizesWrittenBeforeCreationTimesKeepTheirValuesAndNewOnesStoreThem() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.file("roche.sqlite")
+        do {
+            let database = try SQLiteDatabase(path: url.path)
+            try Migrations.migrate(database, migrations: Array(Migrations.all.prefix(2)))
+            try database.execute(
+                "INSERT INTO buckets (id, path) VALUES (1, '/a'); INSERT INTO bucket_sizes VALUES (5, 1, 100, 0, 0.5);")
+        }
+        let store = try Store(url: url)
+        let old = BucketSize(time: 5, path: "/a", bytes: 100, status: .ok, elapsed: 0.5)
+        #expect(try await store.latestBucketSizes() == [old])
+        let new = BucketSize(time: 9, path: "/b", bytes: 7, status: .ok, elapsed: 0.1, created: 8)
+        try await store.write(SampleBatch(bucketSizes: [new]))
+        #expect(try await store.bucketSizes(since: 0) == [old, new])
+        #expect(try await store.latestBucketSizes().first { $0.path == "/b" }?.created == 8)
+    }
+
     @Test func migrationsApplyInOrderFromTheStoredVersion() throws {
         let directory = try TemporaryDirectory()
         let database = try SQLiteDatabase(path: directory.file("m.sqlite").path)
@@ -121,6 +139,7 @@ import Testing
         )
         #expect(try await store.latestBucketSizes().map(\.bytes) == [300])
         #expect(try await store.latestBucketSizes().map(\.elapsed) == [0.25])
+        #expect(try await store.latestBucketSizes(before: 9).map(\.bytes) == [100])
     }
 
     @Test func alertsAndStateRoundTrip() async throws {

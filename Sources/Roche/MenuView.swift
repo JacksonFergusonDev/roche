@@ -228,7 +228,7 @@ struct GrowthList: View {
     var limit: Int
 
     var body: some View {
-        let growing = report?.growing.prefix(limit) ?? []
+        let growing = report?.meaningful.prefix(limit) ?? []
         if growing.isEmpty {
             Text("No folder growth measured in the last 3 hours.").font(.callout).foregroundStyle(.secondary)
         }
@@ -239,6 +239,19 @@ struct GrowthList: View {
                 Text(Format.diskChange(bucket.change)).monospacedDigit().foregroundStyle(.secondary)
             }
             .help(BucketNaming.abbreviate(bucket.path))
+        }
+        if let report { GrowthCaption(report: report) }
+    }
+}
+
+/// How much of the drop in free space the listed folders account for.
+struct GrowthCaption: View {
+    var report: GrowthReport
+
+    var body: some View {
+        let text = report.summary(namingFolders: false).joined(separator: " ")
+        if !text.isEmpty {
+            Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -324,18 +337,13 @@ struct DiskSection: View {
 
             SectionTitle(text: "Growth in the last 3 hours")
             if let report = snapshot.growth {
-                ForEach(report.growing.prefix(6), id: \.path) { bucket in
+                ForEach(report.meaningful.prefix(6), id: \.path) { bucket in
                     BucketRow(bucket: bucket)
                 }
-                if report.growing.isEmpty {
+                if report.meaningful.isEmpty {
                     Text("No folder growth measured yet.").font(.callout).foregroundStyle(.secondary)
                 }
-                if report.freeDrop > 0 {
-                    Text(
-                        "Free space fell \(Format.disk(Double(report.freeDrop))); these folders explain \(Format.disk(Double(min(report.explained, report.freeDrop))))."
-                    )
-                    .font(.caption).foregroundStyle(.secondary)
-                }
+                GrowthCaption(report: report)
                 if !model.fullDiskAccess && model.showFullDiskAccessHint {
                     Notice(
                         text:

@@ -105,7 +105,7 @@ import Testing
         tracker.sized("/busy", at: 0, elapsed: 0)
         tracker.record(events: ["/busy": 50, "/new": 100])
         #expect(!tracker.due(now: tracker.quietWatchlistInterval - 1).contains("/cache"))
-        #expect(tracker.due(now: tracker.quietWatchlistInterval) == ["/cache", "/busy", "/new", "/other"])
+        #expect(tracker.due(now: tracker.quietWatchlistInterval) == ["/cache", "/new", "/busy", "/other"])
         tracker.sized("/cache", at: tracker.quietWatchlistInterval, elapsed: 0)
         #expect(!tracker.due(now: tracker.quietWatchlistInterval + 3600).contains("/cache"))
     }
@@ -256,13 +256,12 @@ import Testing
     #expect(tracker.due(now: 10 + 5 * 60) == ["/a"])
 }
 
-@Test func changedFoldersGoAheadOfNeverSizedWatchlistFolders() {
+@Test func changedFoldersGoAheadOfNeverSizedWatchlistFoldersBusiestFirst() {
     var tracker = BucketTracker()
     tracker.setWatchlist(["/w1", "/w2", "/downloads"])
     tracker.sized("/downloads", at: 0, elapsed: 0.3)
     tracker.record(events: ["/downloads": 1, "/busy": 5])
-    // Downloads was sized before, so its change turns into growth: it goes first.
-    #expect(tracker.due(now: 450) == ["/downloads", "/busy", "/w1", "/w2"])
+    #expect(tracker.due(now: 450) == ["/busy", "/downloads", "/w1", "/w2"])
 }
 
 @Test func restoreMarksBucketsWithLaterEventsAsChanged() {
@@ -280,4 +279,57 @@ import Testing
     #expect(tracker.entries["/d"]?.eventsSinceSized == 4)
     #expect(tracker.entries["/q"]?.eventsSinceSized == 0)
     #expect(tracker.due(now: 4000 + 1500).contains("/d"))
+}
+
+@Suite struct CreationEvidenceTests {
+    func result(_ bytes: UInt64, _ status: BucketStatus = .ok, created: TimeInterval? = 500) -> SizeResult {
+        SizeResult(
+            path: "/a", bytes: bytes, files: 1, directories: 1, status: status, unreadableDirectories: 0,
+            elapsed: 0.01, created: created)
+    }
+
+    @Test func creationTimeIsKeptOnlyWhenNothingWasThereBefore() {
+        var tracker = BucketTracker()
+        #expect(tracker.record(result(10), at: 600).created == 500)  // never measured
+        #expect(tracker.record(result(20), at: 900).created == 500)  // the same folder
+        #expect(tracker.record(result(30, created: 1000), at: 1200).created == nil)  // recreated over contents
+        #expect(tracker.record(result(0, .missing, created: nil), at: 1500).created == nil)
+        #expect(tracker.record(result(40, created: 1600), at: 1800).created == 1600)  // was missing
+        _ = tracker.record(result(0), at: 2100)
+        #expect(tracker.record(result(50, created: 2200), at: 2400).created == 2200)  // was empty
+    }
+
+    @Test func aRestoredFolderWithContentsGetsNoCreationTime() {
+        var tracker = BucketTracker()
+        tracker.restore([BucketSize(time: 10, path: "/a", bytes: 5, status: .ok)])
+        #expect(tracker.record(result(10), at: 600).created == nil)
+        var emptied = BucketTracker()
+        emptied.restore([BucketSize(time: 10, path: "/a", bytes: 0, status: .missing)])
+        #expect(emptied.record(result(10), at: 600).created == 500)
+    }
+
+    @Test func aFolderThatCouldNotBeReadWasNotSeenEmpty() {
+        var tracker = BucketTracker()
+        _ = tracker.record(result(0, .unreadable, created: nil), at: 600)
+        #expect(tracker.record(result(5), at: 900).created == nil)
+        var restored = BucketTracker()
+        restored.restore([BucketSize(time: 10, path: "/a", bytes: 0, status: .unreadable)])
+        #expect(restored.record(result(5), at: 900).created == nil)
+    }
+
+    @Test func aRestartRemembersAYoungFolder() {
+        var tracker = BucketTracker()
+        tracker.restore([BucketSize(time: 700, path: "/a", bytes: 5, status: .ok, created: 500)])
+        #expect(tracker.entries["/a"]?.isNew(at: 800) == true)
+        #expect(tracker.record(result(9), at: 900).created == 500)
+    }
+
+    @Test func aWalkReadsTheFoldersBirthTime() throws {
+        let directory = try TemporaryDirectory()
+        let before = Date().timeIntervalSince1970
+        let root = directory.url.appendingPathComponent("new").path
+        try FileManager.default.createDirectory(atPath: root + "/inner", withIntermediateDirectories: true)
+        let created = try #require(BulkDirectorySizer().size(root, deadline: nil).created)
+        #expect(created >= before.rounded(.down) && created <= Date().timeIntervalSince1970)
+    }
 }

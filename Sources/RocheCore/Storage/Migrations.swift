@@ -100,6 +100,10 @@ enum Migrations {
         """
         ALTER TABLE bucket_sizes ADD COLUMN elapsed REAL;
         """,
+        // 3: when a folder first seen with contents was created, so growth can count from zero
+        """
+        ALTER TABLE bucket_sizes ADD COLUMN created REAL;
+        """,
     ]
 
     /// Applies any migrations newer than the database's `user_version`. Each runs in its own transaction.

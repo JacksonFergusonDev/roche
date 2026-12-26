@@ -130,7 +130,9 @@ actor Monitor {
         do {
             let apps = try await store.appSamples(since: now - 75 * 60)
             let disk = try await store.diskSamples(since: now - 25 * 3600)
-            let buckets = try await store.bucketSizes(since: now - 25 * 3600)
+            let buckets =
+                try await store.latestBucketSizes(before: now - 25 * 3600)
+                + store.bucketSizes(since: now - 25 * 3600)
             let snapshots = try await store.latestSnapshotCount()?.count
             let memory = try await store.memorySamples(since: now - engine.forecaster.longWindow - 5 * 60)
             engine.seed(apps: apps, disk: disk, buckets: buckets, snapshots: snapshots, memory: memory)

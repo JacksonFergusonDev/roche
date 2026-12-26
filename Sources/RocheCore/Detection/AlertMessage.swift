@@ -116,16 +116,7 @@ public struct MessageWriter: Sendable {
         } else {
             sentences.append("\(free) free of \(Format.disk(forecast.totalBytes)).")
         }
-        if let growth = alert.growth {
-            let window = Format.window(growth.window)
-            let top = growth.growing.prefix(3).map { "\($0.displayName) \(Format.diskChange($0.change))" }
-            if growth.freeDrop > 0 {
-                sentences.append("Free space fell \(Format.disk(Double(growth.freeDrop))) in the last \(window).")
-            }
-            if !top.isEmpty {
-                sentences.append("Most of it: \(top.joined(separator: ", ")).")
-            }
-        }
+        sentences += alert.growth?.summary(namingFolders: true) ?? []
         if let snapshots = alert.snapshotCount, snapshots > 0 {
             sentences.append(
                 "Time Machine holds \(snapshots) local snapshot\(snapshots == 1 ? "" : "s"), which can keep deleted files' space in use."

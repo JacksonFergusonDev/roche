@@ -26,7 +26,7 @@ actor Attributor {
     /// Whether Roche has Full Disk Access, checked every pass so granting it takes effect within a minute.
     private var access = FolderAccess.current()
     /// Seconds of sizing work allowed per one-minute pass.
-    private let budget: Duration = .milliseconds(250)
+    private let budget = SizingPass.budget
     /// How long a walk may sit in one directory before the watchdog abandons it. Real directories, even with hundreds
     /// of thousands of entries, take well under a second.
     private let stuckLimit: TimeInterval = 30
@@ -168,24 +168,17 @@ actor Attributor {
         return nil
     }
 
-    /// Sizes due buckets within the pass budget. Folders known to size in under a second go first and skip the walk
-    /// slots; the rest share the remaining budget round-robin across up to `maximumWalks` walks, so a first-time walk of
-    /// a huge folder progresses over many passes without holding up small ones.
+    /// Sizes due buckets within the pass budget. `SizingPass` shares it between folders never measured and folders
+    /// measured before, and walks of huge folders progress across many passes.
     private func sizeDue(now: TimeInterval) async -> [BucketSize] {
         if quarantine.expire(now: now) { await saveQuarantine() }
         guard abandoned < maximumAbandoned else { return [] }
-        let walking = Set(walks.map(\.path))
-        let due = tracker.due(now: now).filter {
-            !walking.contains($0) && !quarantine.covers($0) && !access.wouldPrompt($0)
-        }
+        let due = tracker.due(now: now).filter { !quarantine.covers($0) && !access.wouldPrompt($0) }
         let entries = tracker.entries
         deferredQuick.formIntersection(entries.keys)
-        let quick = due.filter { path in
-            guard !deferredQuick.contains(path), let entry = entries[path], entry.lastSized != nil else { return false }
-            return Duration.seconds(entry.lastElapsed) < budget / 2
-        }
-        let quickSet = Set(quick)
-        let queue = due.filter { !quickSet.contains($0) }
+        let plan = SizingPlan(
+            due: due, walking: walks.map(\.path), entries: entries, budget: budget, deferredQuick: deferredQuick,
+            now: now)
 
         let progress = SizingProgress()
         let (active, passBudget, maximumWalks, skipping, limit) = (
@@ -194,9 +187,18 @@ actor Attributor {
         let outcome = await Watchdog.run(
             name: "Roche sizing", isStuck: { progress.stuck(longerThan: limit) != nil },
             work: {
-                SizingPass.run(
-                    quick: quick, queue: queue, active: active, budget: passBudget, maximumWalks: maximumWalks,
-                    skipping: skipping, progress: progress)
+                let active = active.map { walk in
+                    var walk = walk
+                    walk.skipping = skipping
+                    return walk
+                }
+                return SizingPass.run(
+                    plan: plan, active: active, budget: passBudget, maximumWalks: maximumWalks, progress: progress
+                ) { path in
+                    var walk = SizingWalk(path: path)
+                    walk.skipping = skipping
+                    return walk
+                }
             })
         guard let outcome else {
             // The walks in progress went with the abandoned thread; their buckets are still due and start over.
@@ -218,7 +220,7 @@ actor Attributor {
         if let deferred = outcome.deferredQuick { deferredQuick.insert(deferred) }
         let results = outcome.finished.map { finish($0, now: now) }
         log.debug(
-            "pass: \(due.count) due (first \(due.first ?? "-", privacy: .public)), \(quick.count) quick, \(results.count) sized, \(self.walks.count) walks open"
+            "pass: \(due.count) due (first \(due.first ?? "-", privacy: .public)), \(plan.new.count) new, \(plan.quick.count) quick, \(results.count) sized, \(self.walks.count) walks open"
         )
         return results
     }
@@ -231,9 +233,7 @@ actor Attributor {
     private func finish(_ walk: SizingWalk, now: TimeInterval) -> BucketSize {
         let result = walk.result
         deferredQuick.remove(result.path)
-        tracker.sized(result.path, at: now, elapsed: result.elapsed)
-        return BucketSize(
-            time: now, path: result.path, bytes: result.bytes, status: result.status, elapsed: result.elapsed)
+        return tracker.record(result, at: now)
     }
 
     private func saveEventID() async {

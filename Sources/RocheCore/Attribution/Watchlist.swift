@@ -53,7 +53,9 @@ public enum Watchlist {
 
     /// Runs a helper and returns its output. A helper that doesn't exit within `timeout` is terminated, then killed,
     /// and the call throws: `tmutil` waits on backupd and `brew` on the network, and neither may hold up Roche.
-    static func run(_ executable: String, _ arguments: [String], timeout: TimeInterval = 30) throws -> String {
+    static func run(
+        _ executable: String, _ arguments: [String], timeout: TimeInterval = 30, outputGrace: TimeInterval = 5
+    ) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
@@ -65,23 +67,29 @@ public enum Watchlist {
         try process.run()
 
         // Read on another thread: a full pipe would otherwise stop the helper, and a helper that never exits would
-        // keep this one waiting.
+        // keep this one waiting. It has its own thread because a shared queue can be starved on a busy Mac.
         let output = Mutex(Data())
         let read = DispatchSemaphore(value: 0)
         let handle = pipe.fileHandleForReading
-        DispatchQueue.global(qos: .utility).async {
+        let reader = Thread {
             let data = handle.readDataToEndOfFile()
             output.withLock { $0 = data }
             read.signal()
         }
+        reader.name = "Roche helper output"
+        reader.qualityOfService = .userInitiated
+        reader.start()
 
         if exited.wait(timeout: .now() + timeout) == .timedOut {
             process.terminate()
             if exited.wait(timeout: .now() + 2) == .timedOut { kill(process.processIdentifier, SIGKILL) }
             throw HelperTimeout(executable: executable, timeout: timeout)
         }
-        // A grandchild can keep the pipe open after the helper exits; don't wait on it for long.
-        _ = read.wait(timeout: .now() + 2)
+        // A grandchild can keep the pipe open after the helper exits; don't wait on it for long. Unread output isn't
+        // empty output: returning "" here would count as no local snapshots.
+        if read.wait(timeout: .now() + outputGrace) == .timedOut {
+            throw HelperTimeout(executable: executable, timeout: timeout)
+        }
         return String(decoding: output.withLock { $0 }, as: UTF8.self)
     }
 }
