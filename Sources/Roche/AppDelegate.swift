@@ -6,7 +6,7 @@ import os
 
 /// Owns the status item and popover, and receives notification responses.
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate, NSPopoverDelegate {
     let model = AppModel()
     private var statusItem: NSStatusItem?
     private let popover = NSPopover()
@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         item.button?.action = #selector(togglePopover(_:))
         statusItem = item
 
+        popover.delegate = self
         popover.behavior = .transient
         popover.animates = false
         popover.contentViewController = NSHostingController(rootView: MenuView(model: model))
@@ -99,6 +100,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
     }
 
+    func popoverDidClose(_ notification: Notification) {
+        model.setMenuOpen(false)
+    }
+
     /// Opens the permissions window. While it's open, permissions are rechecked every 2 seconds, so a row turns green
     /// as soon as you grant something in System Settings.
     func showSetup() {
@@ -138,6 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard let button = statusItem?.button else { return }
         Task { await model.refreshPermissions() }
         model.refreshApps()
+        model.setMenuOpen(true)
         NSApp.activate()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()

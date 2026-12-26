@@ -44,7 +44,7 @@ Resources/       Info.plist template, app icon later.
 
 ### Layering rules
 
-- Every OS reading goes through a protocol in RocheCore (`MemorySampler`, `ProcessSampler`, `DiskSampler`, `DirectorySizer`, `FileEventSource`, `Clock`). The real implementations call the OS; tests use fakes fed from fixtures. Detectors and forecasters are pure functions or small state machines over sample sequences, so every alert decision can be unit tested without the OS.
+- Every OS reading goes through a protocol in RocheCore (`MemorySampler`, `ProcessSampler`, `ProcessInspector`, `ProjectFiles`, `DiskSampler`, `DirectorySizer`, `FileEventSource`, `Clock`). The real implementations call the OS; tests use fakes fed from fixtures. Detectors and forecasters are pure functions or small state machines over sample sequences, so every alert decision can be unit tested without the OS.
 - The app target owns timing and presentation only. If logic could be tested without a UI, it belongs in RocheCore.
 - `rochectl` reads the same database the app writes (SQLite WAL mode allows a reader alongside the writer). It must never write samples while the app is running, except through explicit commands such as `rochectl prune`.
 - Message text (titles, bodies, button labels) is generated in RocheCore from a typed `Alert` value, so it can be snapshot tested.
@@ -73,6 +73,7 @@ Page counts are in units of `vm_kernel_page_size` (16 KB on Apple silicon). Conv
 - Group processes by app: resolve the executable with `proc_pidpath` and take the outermost `*.app` component of the path, so `Google Chrome Helper (Renderer)` counts toward Google Chrome. Processes outside an app bundle are grouped by executable name. Use `NSRunningApplication(processIdentifier:)` in the app target for display names, icons and quitting.
 - Sample every 60 seconds normally and every 10 seconds while pressure is warning or critical. Store the top 20 groups per sample.
 - Report growth: each group's footprint now against 15 and 60 minutes ago.
+- For command-line groups that are about to be shown (in an alert, the menu or `rochectl memory`), say where they came from: the app that started them, found by walking parent processes, and the project they work in, found from their working directory. Leave out what isn't known. It never changes how processes are grouped or when Roche notifies. See [process origin](engineering/decisions/process-origin.md).
 
 ### Thrashing detector
 
@@ -89,6 +90,7 @@ One notification per episode. Re-notify only if the episode continues for 15 min
 
 - Title: "Your Mac is short on memory"
 - Body: what is happening in one sentence, then the top three apps with footprint and recent growth. Example: "macOS is swapping heavily, which is why things feel slow. Google Chrome 9.1 GB (up 3.4 GB in the last hour), Xcode 6.2 GB, Slack 1.8 GB."
+- When the largest command-line app among the three has a known origin, end the body with it, after every figure: "test-runner: my-app, started from Terminal." The first sentence then drops "which is why things feel slow" to make room. Example: "macOS is swapping heavily. test-runner 40 GB (up 12 GB in the last hour), Slack 1.8 GB. test-runner: my-app, started from Terminal."
 - Actions: **Quit <top app>** (graceful `NSRunningApplication.terminate()`, never force), **Show details** (opens the menu bar popover at the memory view), **Snooze 1 hour**.
 - If the top consumer is not an app that can be quit gracefully (a daemon or a CLI process), name it and offer **Open Activity Monitor** instead of a quit button. Make the activity monitor app a setting, since the user prefers NeoHtop; open it by bundle identifier, falling back to Activity Monitor.
 
@@ -162,7 +164,7 @@ A command-line tool over RocheCore, built with `swift-argument-parser`. It exist
 
 - `rochectl sample`: take one live reading of every signal and print it.
 - `rochectl status`: current state from the database (detector states, latest samples, forecast).
-- `rochectl memory --top 10`: app groups with footprint and growth.
+- `rochectl memory --top 10`: app groups with footprint and growth, and where command-line groups came from.
 - `rochectl disk --window 3h`: free space history summary, forecast and growth report.
 - `rochectl alerts --since 24h`: alerts raised.
 - `rochectl size <path>`: size a directory with the `getattrlistbulk` sizer and print time taken (benchmark and check against `du -sk`).

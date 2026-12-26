@@ -95,6 +95,10 @@ final class AppModel {
         Task { await monitor?.refreshApps() }
     }
 
+    func setMenuOpen(_ open: Bool) {
+        Task { await monitor?.setMenuOpen(open) }
+    }
+
     func stop() async {
         if let terminationObserver { NSWorkspace.shared.notificationCenter.removeObserver(terminationObserver) }
         await attributor?.stop()

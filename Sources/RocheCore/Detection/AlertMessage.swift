@@ -58,20 +58,18 @@ public struct MessageWriter: Sendable {
     // MARK: Memory
 
     public func message(for alert: ThrashingAlert) -> AlertMessage {
-        let lead =
-            alert.pressure == .critical
-            ? "macOS is out of memory and swapping heavily, which is why things feel slow."
-            : "macOS is swapping heavily, which is why things feel slow."
+        // Where the largest command-line app came from. It goes after every figure, so a cut-off notification loses
+        // it and not them, and the lead is shorter to make room.
+        let origin = alert.apps.prefix(3).lazy.filter { !$0.group.isApp }.compactMap { app in
+            app.origin?.summary.map { "\(app.group.name): \($0)." }
+        }.first
+        let state = alert.pressure == .critical ? "out of memory and swapping heavily" : "swapping heavily"
+        let lead = "macOS is \(state)" + (origin == nil ? ", which is why things feel slow." : ".")
         let apps = alert.apps.prefix(3).map { describe($0, withGrowth: true) }
         let appText = apps.isEmpty ? "" : apps.joined(separator: ", ") + "."
-        let body: String
-        if alert.isReminder {
-            let minutes = max(1, Int(((alert.time - alert.episodeStart) / 60).rounded()))
-            body = ["Still swapping heavily after \(minutes) minutes.", appText].filter { !$0.isEmpty }
-                .joined(separator: " ")
-        } else {
-            body = [lead, appText].filter { !$0.isEmpty }.joined(separator: " ")
-        }
+        let minutes = max(1, Int(((alert.time - alert.episodeStart) / 60).rounded()))
+        let opening = alert.isReminder ? "Still swapping heavily after \(minutes) minutes." : lead
+        let body = [opening, appText, origin ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
 
         var actions: [(AlertAction, String)] = []
         if let top = alert.topApp {

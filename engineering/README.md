@@ -13,6 +13,7 @@ Notes for working on Roche. [SPEC.md](../SPEC.md) is the build contract.
   - [Judging alert rules on recorded history](decisions/backtest.md)
   - [Naming deviations](decisions/naming.md)
   - [App shell](decisions/app-shell.md)
+  - [Where command-line processes came from](decisions/process-origin.md)
   - [Bucket depth rules](decisions/bucketing.md)
   - [Keeping disk attribution cheap](decisions/attribution-cost.md)
   - [Cache and tool storage attribution](decisions/cache-attribution.md)

@@ -4,10 +4,13 @@ import Foundation
 public struct AlertApp: Codable, Sendable, Equatable {
     public var group: AppGroup
     public var growth: AppGrowth?
+    /// Where a command-line group came from, when Roche could tell. Alerts stored before this have none.
+    public var origin: ProcessOrigin?
 
-    public init(group: AppGroup, growth: AppGrowth?) {
+    public init(group: AppGroup, growth: AppGrowth?, origin: ProcessOrigin? = nil) {
         self.group = group
         self.growth = growth
+        self.origin = origin
     }
 }
 
