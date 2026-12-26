@@ -112,7 +112,7 @@ One notification per episode. Re-notify only if the episode continues for 15 min
   - time to full is under 2 hours and free space is under 25% of total,
   - time to full is under 20 minutes (regardless of percentage),
   - free space is under 10 GB or 5% of total, whichever is larger (the fixed floor, as a backstop).
-- Clear after free space has been above the floor and not falling for 30 minutes. Re-notify when time to full halves or a new floor is crossed. Thresholds are settings.
+- Clear after free space has been above the floor and not falling for 30 minutes. Re-notify when time to full halves to under an hour, when free space under the floor halves, or when it falls below the floor again after 30 monitored minutes at or above 125% of it. Thresholds are settings.
 
 ### Attribution
 

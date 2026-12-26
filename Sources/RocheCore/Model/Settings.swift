@@ -95,6 +95,12 @@ public struct DiskThresholds: Codable, Sendable, Equatable {
     /// Minimum gap between repeat notifications for the same reason (time to full halving, a lower floor).
     /// Escalating to a stronger reason always notifies.
     public var renotifyGap: TimeInterval = 5 * 60
+    /// Time to full halving is only worth repeating once it's under this.
+    public var halvedHorizon: TimeInterval = 3600
+    /// Free space at or above this multiple of the floor for `floorRecoveryDuration` rearms the floor warning, even if
+    /// a slight falling trend keeps the episode open. See engineering/decisions/backtest.md.
+    public var floorRecoveryFraction: Double = 1.25
+    public var floorRecoveryDuration: TimeInterval = 30 * 60
     public var criticalMaximumBytes: UInt64 = 5_000_000_000
     public var criticalFloorFraction: Double = 0.2
     public var criticalRecoveryFraction: Double = 1.25
@@ -113,6 +119,11 @@ public struct DiskThresholds: Codable, Sendable, Equatable {
         floorFraction = try values.decodeIfPresent(Double.self, forKey: .floorFraction) ?? floorFraction
         clearDuration = try values.decodeIfPresent(Double.self, forKey: .clearDuration) ?? clearDuration
         renotifyGap = try values.decodeIfPresent(Double.self, forKey: .renotifyGap) ?? renotifyGap
+        halvedHorizon = try values.decodeIfPresent(Double.self, forKey: .halvedHorizon) ?? halvedHorizon
+        floorRecoveryFraction =
+            try values.decodeIfPresent(Double.self, forKey: .floorRecoveryFraction) ?? floorRecoveryFraction
+        floorRecoveryDuration =
+            try values.decodeIfPresent(Double.self, forKey: .floorRecoveryDuration) ?? floorRecoveryDuration
         criticalMaximumBytes =
             try values.decodeIfPresent(UInt64.self, forKey: .criticalMaximumBytes) ?? criticalMaximumBytes
         criticalFloorFraction =

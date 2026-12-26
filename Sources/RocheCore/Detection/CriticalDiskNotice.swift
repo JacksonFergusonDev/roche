@@ -4,8 +4,7 @@ import Foundation
 struct CriticalDiskNotice: Sendable {
     private(set) var memory: MonitorEngine.CriticalDiskMemory?
     private var awaitingResult = false
-    private var recoverySince: TimeInterval?
-    private var lastRecoverySample: TimeInterval?
+    private var recovery = SustainedRecovery()
 
     mutating func restore(_ memory: MonitorEngine.CriticalDiskMemory, now: TimeInterval) {
         let age = now - memory.attemptedAt
@@ -13,18 +12,13 @@ struct CriticalDiskNotice: Sendable {
     }
 
     mutating func observeRecovery(_ sample: DiskSample, thresholds: DiskThresholds) {
-        let floor = thresholds.criticalFloor(totalBytes: sample.totalBytes)
-        let recoveryFloor = Double(floor) * thresholds.criticalRecoveryFraction
-        guard memory != nil, Double(sample.availableBytes) >= recoveryFloor else {
-            recoverySince = nil
-            lastRecoverySample = nil
+        guard memory != nil else {
+            recovery = SustainedRecovery()
             return
         }
-        // A sleep or a missed stretch of samples is not evidence of sustained recovery.
-        let maximumGap = 2 * SamplingSchedule().diskInterval + 10
-        if lastRecoverySample.map({ sample.time - $0 > maximumGap }) ?? true { recoverySince = sample.time }
-        lastRecoverySample = sample.time
-        if let recoverySince, sample.time - recoverySince >= thresholds.criticalRecoveryDuration {
+        let floor = thresholds.criticalFloor(totalBytes: sample.totalBytes)
+        let level = Double(floor) * thresholds.criticalRecoveryFraction
+        if recovery.observe(sample, atLeast: level, for: thresholds.criticalRecoveryDuration) {
             self = CriticalDiskNotice()
         }
     }

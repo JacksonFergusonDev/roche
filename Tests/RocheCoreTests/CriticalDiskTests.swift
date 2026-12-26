@@ -116,5 +116,8 @@ import Testing
         #expect(thresholds.renotifyGap == 180)
         #expect(thresholds.criticalFloor(totalBytes: 995_000_000_000) == 4_000_000_000)
         #expect(thresholds.criticalReminderInterval == 4 * 3600)
+        #expect(thresholds.floorRecoveryFraction == 1.25)
+        #expect(thresholds.floorRecoveryDuration == 30 * 60)
+        #expect(thresholds.halvedHorizon == 3600)
     }
 }

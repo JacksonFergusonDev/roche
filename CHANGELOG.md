@@ -4,6 +4,7 @@ What changed in each release of Roche, for people using it. Add entries under Un
 
 ## Unreleased
 
+- You get a fresh low disk warning when free space runs low again after recovering for half an hour. Before, one long episode could keep Roche quiet for days. Expect more disk alerts if your disk is often nearly full.
 - When a command-line tool such as a compiler or a test run is using lots of memory, Roche now says which project it's working in and which app you started it from, when it can tell. You see it in the memory notification, the menu and `rochectl memory`.
 - `rochectl backtest` replays your recorded history and shows how often Roche would alert, how much warning you would get and what it would miss, so you can compare thresholds.
 - `rochectl status`, `disk`, `alerts` and `memory` never change the database, and `prune` leaves a database from another version of Roche alone.

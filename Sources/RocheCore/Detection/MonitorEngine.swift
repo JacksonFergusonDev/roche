@@ -43,6 +43,7 @@ public struct MonitorEngine: Sendable {
     public var behind = false
     private var thrashingNotice: (time: TimeInterval, topKey: String?)?
     private var diskNotice: DiskMemory?
+    private var floorRecovery = SustainedRecovery()
     private var criticalDisk = CriticalDiskNotice()
 
     public init(settings: RocheSettings = RocheSettings()) {
@@ -64,6 +65,9 @@ public struct MonitorEngine: Sendable {
         public var reason: DiskAlertReason
         public var timeToFull: TimeInterval?
         public var available: UInt64
+        /// Set once free space has recovered well above the floor since this notice, so the next fall below it warns
+        /// again even while the episode is still open. Missing from notices saved by older versions.
+        public var floorRearmed: Bool?
     }
 
     public struct CriticalDiskMemory: Codable, Sendable, Equatable {
@@ -155,6 +159,11 @@ public struct MonitorEngine: Sendable {
         guard let forecast = diskForecast(now: sample.time) else { return [] }
         latestForecast = forecast
         if case .cleared = disk.ingest(forecast) { diskNotice = nil }
+        let recovered = floorRecovery.observe(
+            sample,
+            atLeast: Double(settings.disk.floor(totalBytes: sample.totalBytes)) * settings.disk.floorRecoveryFraction,
+            for: settings.disk.floorRecoveryDuration)
+        if recovered { diskNotice?.floorRearmed = true }
         criticalDisk.observeRecovery(sample, thresholds: settings.disk)
         return diskAlerts(forecast: forecast)
     }
@@ -342,13 +351,17 @@ public struct MonitorEngine: Sendable {
             let escalated = reason > notice.reason
             let halved: Bool
             switch (notice.timeToFull, forecast.timeToFull) {
-            case (let before?, let now?): halved = now <= before / 2
+            // Days left halving to fewer days isn't news; an hour is.
+            case (let before?, let now?): halved = now <= before / 2 && now < settings.disk.halvedHorizon
             case (nil, _?): halved = reason != .floor
             default: halved = false
             }
             let newFloor = reason == .floor && forecast.availableBytes <= notice.available / 2
+            let fellAgain =
+                notice.floorRearmed == true
+                && forecast.availableBytes < settings.disk.floor(totalBytes: forecast.totalBytes)
             let gapPassed = forecast.time - notice.time >= settings.disk.renotifyGap
-            guard escalated || ((halved || newFloor) && gapPassed) else { return nil }
+            guard escalated || ((halved || newFloor || fellAgain) && gapPassed) else { return nil }
         }
         return DiskMemory(
             time: forecast.time, reason: reason, timeToFull: forecast.timeToFull, available: forecast.availableBytes)

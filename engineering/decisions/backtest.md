@@ -31,6 +31,8 @@ Samples more than 30 seconds (memory) or 5 minutes (disk) apart mean the Mac sle
 
 ## Baseline
 
+Measured with the rules before the floor warning rearmed (see below).
+
 One 16 GB Mac, 2026-12-26. Stored alerts cover 2026-11-21 onwards; the replay covers 12.7 watched days of disk and 2.0 days of memory.
 
 | | Stored | Replayed |
@@ -73,19 +75,15 @@ Memory repeats come mostly from new episodes, not from reminders: swapping stops
 
 The memory rules are unchanged. The `thrashing-restarts` fixture tests that episodes that stop and start again each notify.
 
-## Disk repeat rules: unchanged
+## Ordinary low disk warnings: rearmed after a recovery
 
-The replay has no disk repeat that added nothing. All 13 stored ones are from before 2026-12-12, where no samples remain to test against.
+Under the first rules, six of the 11 low disk periods got no alert in the replay. None reached the critical level (their lowest points were 15 to 50 GB), so critical warnings are not involved. The episode stayed open from 2026-12-12 to 25 because free space counted as falling in 6,918 of 7,364 samples above the floor: clearing needs 30 minutes with no falling trend at all, and any negative slope counts. While it was open, a floor warning needed free space to halve.
 
-## Open: ordinary low disk warnings go missing
-
-Six of the 11 low disk periods get no alert in the replay. None reached the critical level (their lowest points were 15 to 50 GB), so critical warnings are not involved. The episode stayed open from 2026-12-12 to 25 because free space counted as falling in 6,918 of 7,364 samples above the floor: clearing needs 30 minutes with no falling trend at all, and any negative slope counts. While it is open, a floor warning needs free space to halve.
-
-Each candidate was prototyped over the same 12.7 days. All keep the same 20 critical warnings. This is your choice about how often to hear from Roche, so no rule was changed.
+Each candidate was prototyped over the same 12.7 days. All keep the same 20 critical warnings. How often to hear from Roche is a product choice, and the owner chose the last row on 2026-12-26.
 
 | Rule | Disk alerts | Periods missed, of 11 | Repeats with nothing new |
 | --- | --- | --- | --- |
-| Current | 27 | 6 | 0 |
+| First rules | 27 | 6 | 0 |
 | Ignore slopes under 10 MB an hour | 43 | 2 | 2 |
 | Ignore slopes under 100 MB an hour | 62 | 1 | 3 |
 | Clear when time to full is over 24 hours | 72 | 0 | 4 |
@@ -93,7 +91,19 @@ Each candidate was prototyped over the same 12.7 days. All keep the same 20 crit
 | The same, and "time to full halved" counts only under 1 hour | 50 | 0 | 0 |
 | Rearm after 30 minutes above 125% of the floor, with the same 1 hour limit | 43 | 1 | 0 |
 
-The last two are the candidates worth taking: they remove nearly all the misses without repeats that say nothing.
+The last two remove nearly all the misses without repeats that say nothing. The last one does it with the fewest alerts.
+
+**The rule.** Free space at or above 125% of the floor for 30 monitored minutes rearms the floor warning, whether or not the trend is falling, so the next fall below the floor warns once more. Sleep and missed samples restart the 30 minutes, as they do for critical warnings (`SustainedRecovery`). The rearm is saved with the last notice, so it survives a restart. "Time to full halved" repeats a warning only once it is under an hour, because days halving to fewer days isn't news. Critical warnings, snooze and the hourly ceiling work as before.
+
+**Result,** on a copy of the history from 2026-12-26 (12.8 watched days, a slightly later window than the table above):
+
+| | First rules | Rearmed |
+| --- | --- | --- |
+| Disk alerts (per watched day) | 31 (2.4) | 48 (3.8) |
+| Critical warnings | 19 | 19 |
+| Low disk periods missed, of 11 | 6 | 1 |
+| Repeats with nothing new | 0 | 0 |
+| Warning time, median (periods measured) | 0 s (5) | 111 min (8) |
 
 ## Revisit when
 
