@@ -105,7 +105,7 @@ import Testing
         tracker.sized("/busy", at: 0, elapsed: 0)
         tracker.record(events: ["/busy": 50, "/new": 100])
         #expect(!tracker.due(now: tracker.quietWatchlistInterval - 1).contains("/cache"))
-        #expect(tracker.due(now: tracker.quietWatchlistInterval) == ["/cache", "/busy", "/new", "/other"])
+        #expect(tracker.due(now: tracker.quietWatchlistInterval) == ["/cache", "/new", "/busy", "/other"])
         tracker.sized("/cache", at: tracker.quietWatchlistInterval, elapsed: 0)
         #expect(!tracker.due(now: tracker.quietWatchlistInterval + 3600).contains("/cache"))
     }
@@ -256,13 +256,12 @@ import Testing
     #expect(tracker.due(now: 10 + 5 * 60) == ["/a"])
 }
 
-@Test func changedFoldersGoAheadOfNeverSizedWatchlistFolders() {
+@Test func changedFoldersGoAheadOfNeverSizedWatchlistFoldersBusiestFirst() {
     var tracker = BucketTracker()
     tracker.setWatchlist(["/w1", "/w2", "/downloads"])
     tracker.sized("/downloads", at: 0, elapsed: 0.3)
     tracker.record(events: ["/downloads": 1, "/busy": 5])
-    // Downloads was sized before, so its change turns into growth: it goes first.
-    #expect(tracker.due(now: 450) == ["/downloads", "/busy", "/w1", "/w2"])
+    #expect(tracker.due(now: 450) == ["/busy", "/downloads", "/w1", "/w2"])
 }
 
 @Test func restoreMarksBucketsWithLaterEventsAsChanged() {
