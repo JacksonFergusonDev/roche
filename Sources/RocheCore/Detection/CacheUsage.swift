@@ -25,7 +25,11 @@ public struct CacheUsage: Codable, Sendable, Equatable {
         return latest.values.compactMap { size -> CacheUsage? in
             guard size.status != .missing, let guidance = catalog.guidance(for: size.path) else { return nil }
             let change: Int64?
-            if size.status == .ok, let start = first[size.path], start.status == .ok, start.time < size.time {
+            if size.status == .ok, let start = first[size.path],
+                GrowthReport.wasCreated(start, since: now - window)
+            {
+                change = Int64(clamping: size.bytes)
+            } else if size.status == .ok, let start = first[size.path], start.status == .ok, start.time < size.time {
                 change = Int64(clamping: size.bytes) - Int64(clamping: start.bytes)
             } else {
                 change = nil

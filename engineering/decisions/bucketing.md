@@ -33,6 +33,10 @@ FSEvents on the data volume reports paths under `/System/Volumes/Data`; that pre
 
 Root-owned buckets under `/private/var` and `/Library` usually can't be read without Full Disk Access or root; they are recorded as unreadable with what could be counted.
 
+## Worktrees are one cause (2026-12-25)
+
+Coding agents make many worktrees of one project, each with its own build folder, and their names (`agent-…/target`) say nothing. Buckets under a folder named `worktrees` are still measured one by one, and growth reports combine them into one entry per project, "app worktrees", with their net change. The project is the nearest folder above `worktrees` that isn't hidden or named `local`; when that is your home folder, the tool's folder names it ("codex worktrees"). Reveal opens the `worktrees` folder that grew most, or the worktree folder itself when there is only one. The combining happens after nested buckets are removed, so bytes are counted once. The caches list still shows each Cargo target with its own cleanup command.
+
 Revisit when growth reports show one real cause split over several rows, or unrelated causes merged into one.
 
 ## Ignored folders

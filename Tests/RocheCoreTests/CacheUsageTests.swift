@@ -30,6 +30,19 @@ import Testing
         #expect(reports.last?.size.status == .unreadable)
     }
 
+    @Test func aCacheCreatedInTheWindowGrewFromZero() {
+        let now: TimeInterval = 100_000
+        let uv = home + "/Library/Caches/uv"
+        let npm = home + "/.npm"
+        let reports = CacheUsage.report(
+            sizes: [
+                BucketSize(time: now - 600, path: uv, bytes: 90, status: .ok, created: now - 900),
+                BucketSize(time: now - 600, path: npm, bytes: 80, status: .ok, created: now - 7200),
+            ], window: 3600, now: now, catalog: catalog)
+        #expect(reports.map(\.size.path) == [uv, npm])
+        #expect(reports.map(\.change) == [90, nil])
+    }
+
     @Test func containerCommandsSelectTheBuilderAndPreserveItsConfirmation() throws {
         for (entry, context) in [(CacheCatalog.orbStack, "orbstack"), (CacheCatalog.dockerDesktop, "desktop-linux")] {
             let path = BucketNaming.expand(entry, home: home)

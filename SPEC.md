@@ -120,7 +120,7 @@ Answering "because of ___" is the hard part. Do not walk the whole disk on a sch
 2. **Sizing for how much.** For buckets with events since they were last sized, and at most every 5 minutes per bucket, measure allocated size with `getattrlistbulk` requesting `ATTR_FILE_ALLOCSIZE` (and directory recursion by hand). This is many times faster than `FileManager.enumerator` and gives the same allocated-size figure `du` reports. Never use `FileManager.enumerator` in this path. Cap the work per pass (time budget, for example 2 seconds per minute) and run at utility QoS.
 3. **Known culprits.** Size a fixed watchlist hourly whether or not events arrive, because some growth (sparse VM disks, APFS snapshots) doesn't show up as ordinary events: `~/Library/Caches`, `~/Library/Developer/Xcode/DerivedData`, `~/Library/Developer/CoreSimulator`, `~/Library/Containers/com.docker.docker` (Docker.raw), `~/Library/Application Support/MobileSync/Backup`, `~/Downloads`, `~/.Trash`, `~/Library/Containers/*/Data/Library/Caches`, Homebrew's cache (`brew --cache`, resolved once), `~/.cache`, `~/Library/Caches/pnpm` and `~/.npm`, `~/.cargo/registry`, `~/Library/Caches/uv`. Make the list a setting.
 4. **APFS local snapshots.** Each hour, count local snapshots by running `tmutil listlocalsnapshots /` and record the count. When free space is low and snapshots exist, mention them; they are often the invisible cause.
-5. **Growth report.** For a window (1, 3, 6, 24 hours), list buckets by size increase, using the earliest and latest size samples inside the window. The alert names the top three. The total explained versus the total free-space drop is shown so it's clear when most of the growth is unaccounted for.
+5. **Growth report.** For a window (1, 3, 6, 24 hours), list buckets by size increase, using the earliest and latest size samples inside the window. A folder created inside the window counts as growing from zero, and a project's worktrees count as one entry. The alert names the top three. The total explained versus the total free-space drop is shown so it's clear when most of the growth is unaccounted for.
 
 Notes:
 
@@ -138,7 +138,7 @@ Use FSEvents to discover active Cargo `target` directories under the home folder
 ### Disk notification
 
 - Title: "Your disk will be full in about 40 minutes" or "Your disk is almost full (6.2 GB left)".
-- Body: free space and how fast it's falling, then the top growth buckets for the window that best explains the drop. Example: "Free space fell 21 GB in the last 3 hours. Most of it: CoreSimulator +14 GB, Downloads +5.1 GB."
+- Body: free space and how fast it's falling, then the top growth buckets for the window that best explains the drop. Example: "Free space fell 21 GB in the last 3 hours. Most of it: CoreSimulator +14 GB, Downloads +5.1 GB." Say "Most of it" only when the named folders account for at least half of the drop; otherwise say what was found, if anything, and that most of the drop isn't accounted for.
 - Actions: **Reveal <top bucket>** in Finder, **Show details**, **Snooze 1 hour**. For known caches, details may show the usual cleanup command (for example `xcrun simctl delete unavailable`, `brew cleanup`) as text to copy. Roche never deletes anything itself.
 
 ## Storage

@@ -30,13 +30,20 @@ public struct BucketSize: Codable, Sendable, Equatable {
     public var status: BucketStatus
     /// Seconds of sizing this result took. Nil for rows written before it was recorded.
     public var elapsed: TimeInterval?
+    /// The folder's creation time, kept only when Roche had seen nothing in it before this measurement: its first one,
+    /// or the first after it was missing or empty. A folder created inside a report's window then grew from zero.
+    public var created: TimeInterval?
 
-    public init(time: TimeInterval, path: String, bytes: UInt64, status: BucketStatus, elapsed: TimeInterval? = nil) {
+    public init(
+        time: TimeInterval, path: String, bytes: UInt64, status: BucketStatus, elapsed: TimeInterval? = nil,
+        created: TimeInterval? = nil
+    ) {
         self.time = time
         self.path = path
         self.bytes = bytes
         self.status = status
         self.elapsed = elapsed
+        self.created = created
     }
 }
 
@@ -193,12 +200,16 @@ public actor Store {
             }
             if !batch.bucketSizes.isEmpty {
                 let insert = try database.prepare(
-                    "INSERT OR REPLACE INTO bucket_sizes (time, bucket_id, bytes, status, elapsed) VALUES (?, ?, ?, ?, ?)"
+                    """
+                    INSERT OR REPLACE INTO bucket_sizes (time, bucket_id, bytes, status, elapsed, created)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """
                 )
                 for size in batch.bucketSizes {
                     try insert.bind([
                         .double(size.time), .int(try bucketID(for: size.path)), .uint(size.bytes),
                         .int(size.status.rawValue), size.elapsed.map(SQLiteValue.double) ?? .null,
+                        size.created.map(SQLiteValue.double) ?? .null,
                     ])
                     try insert.runToEnd()
                 }
@@ -351,28 +362,32 @@ public actor Store {
     public func bucketSizes(since: TimeInterval, until: TimeInterval = .infinity) throws -> [BucketSize] {
         let statement = try database.prepare(
             """
-            SELECT s.time, b.path, s.bytes, s.status, s.elapsed FROM bucket_sizes s JOIN buckets b ON b.id = s.bucket_id
+            SELECT s.time, b.path, s.bytes, s.status, s.elapsed, s.created FROM bucket_sizes s JOIN buckets b ON b.id = s.bucket_id
             WHERE s.time >= ? AND s.time <= ? ORDER BY s.time
             """)
         try statement.bind([.double(since), .double(until)])
         return try statement.rows {
             BucketSize(
                 time: $0.double(0), path: $0.text(1), bytes: $0.uint64(2),
-                status: BucketStatus(rawValue: $0.int(3)) ?? .ok, elapsed: $0.isNull(4) ? nil : $0.double(4))
+                status: BucketStatus(rawValue: $0.int(3)) ?? .ok, elapsed: $0.isNull(4) ? nil : $0.double(4),
+                created: $0.isNull(5) ? nil : $0.double(5))
         }
     }
 
-    /// The most recent size of every bucket, for deciding what to size next.
-    public func latestBucketSizes() throws -> [BucketSize] {
-        try database.prepare(
+    /// The most recent size of every bucket before `before`: all of them for deciding what to size next, and older
+    /// ones as the starting point for folders deleted since.
+    public func latestBucketSizes(before: TimeInterval = .infinity) throws -> [BucketSize] {
+        let statement = try database.prepare(
             """
-            SELECT s.time, b.path, s.bytes, s.status, s.elapsed FROM bucket_sizes s JOIN buckets b ON b.id = s.bucket_id
-            WHERE s.time = (SELECT MAX(time) FROM bucket_sizes WHERE bucket_id = s.bucket_id)
-            """
-        ).rows {
+            SELECT s.time, b.path, s.bytes, s.status, s.elapsed, s.created FROM bucket_sizes s JOIN buckets b ON b.id = s.bucket_id
+            WHERE s.time = (SELECT MAX(time) FROM bucket_sizes WHERE bucket_id = s.bucket_id AND time < ?)
+            """)
+        try statement.bind([.double(before)])
+        return try statement.rows {
             BucketSize(
                 time: $0.double(0), path: $0.text(1), bytes: $0.uint64(2),
-                status: BucketStatus(rawValue: $0.int(3)) ?? .ok, elapsed: $0.isNull(4) ? nil : $0.double(4))
+                status: BucketStatus(rawValue: $0.int(3)) ?? .ok, elapsed: $0.isNull(4) ? nil : $0.double(4),
+                created: $0.isNull(5) ? nil : $0.double(5))
         }
     }
 

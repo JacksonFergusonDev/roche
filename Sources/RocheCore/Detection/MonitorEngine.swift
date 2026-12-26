@@ -151,7 +151,11 @@ public struct MonitorEngine: Sendable {
     public mutating func ingest(_ sizes: [BucketSize]) {
         guard let newest = sizes.map(\.time).max() else { return }
         bucketHistory.append(contentsOf: sizes)
-        bucketHistory.removeAll { $0.time < newest - 25 * 3600 }
+        // Each folder's last size before that stays, as the starting point if it's deleted.
+        let cutoff = newest - 25 * 3600
+        var last: [String: TimeInterval] = [:]
+        for size in bucketHistory where size.time < cutoff { last[size.path] = max(last[size.path] ?? 0, size.time) }
+        bucketHistory.removeAll { $0.time < cutoff && $0.time != last[$0.path] }
     }
 
     public mutating func ingest(_ snapshot: SnapshotCount) {

@@ -12,14 +12,13 @@ import Testing
 
     @Test func abandonsWorkThatIsStuck() async {
         let release = DispatchSemaphore(value: 0)
-        let clock = ContinuousClock()
-        let start = clock.now
         let result = await Watchdog.run(name: "test", interval: .milliseconds(20), isStuck: { true }) {
-            release.wait()  // stands in for an open() that never returns
+            // Stands in for an open() that never returns. If the watchdog doesn't give up first, the work finishes and
+            // the result is 1, however busy the machine is.
+            _ = release.wait(timeout: .now() + 30)
             return 1
         }
         #expect(result == nil)
-        #expect(clock.now - start < .seconds(2))
         release.signal()
     }
 
@@ -86,5 +85,12 @@ import Testing
         #expect(throws: HelperTimeout.self) { try Watchlist.run("/bin/sleep", ["30"], timeout: 0.3) }
         #expect(clock.now - start < .seconds(5))
         #expect(try Watchlist.run("/bin/echo", ["hello"]) == "hello\n")
+    }
+
+    @Test func outputThatNeverArrivesIsAnErrorNotEmpty() {
+        // The background sleep keeps the pipe open after the shell exits.
+        #expect(throws: HelperTimeout.self) {
+            try Watchlist.run("/bin/sh", ["-c", "sleep 3 & echo hello"], outputGrace: 0.2)
+        }
     }
 }

@@ -65,7 +65,7 @@ public struct DiskAlert: Codable, Sendable, Equatable {
         self.snapshotCount = snapshotCount
     }
 
-    public var topBucket: BucketGrowth? { growth?.growing.first }
+    public var topBucket: BucketGrowth? { growth?.meaningful.first }
 }
 
 public enum AlertKind: String, Codable, Sendable, CaseIterable {
