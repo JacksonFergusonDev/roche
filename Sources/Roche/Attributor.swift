@@ -195,8 +195,8 @@ actor Attributor {
             now: now)
 
         let progress = SizingProgress()
-        let (active, passBudget, maximumWalks, skipping, limit) = (
-            walks, budget, maximumWalks, quarantine.paths.union(access.skipped), stuckLimit
+        let (active, passBudget, maximumWalks, skipping, limit, heartbeat) = (
+            walks, budget, maximumWalks, quarantine.paths.union(access.skipped), stuckLimit, heartbeat
         )
         let outcome = await Watchdog.run(
             name: "Roche sizing", isStuck: { progress.stuck(longerThan: limit) != nil },
@@ -206,12 +206,15 @@ actor Attributor {
                     walk.skipping = skipping
                     return walk
                 }
-                return SizingPass.run(
-                    plan: plan, active: active, budget: passBudget, maximumWalks: maximumWalks, progress: progress
-                ) { path in
-                    var walk = SizingWalk(path: path)
-                    walk.skipping = skipping
-                    return walk
+                return heartbeat.measuringSizing {
+                    SizingPass.run(
+                        plan: plan, active: active, budget: passBudget, maximumWalks: maximumWalks,
+                        progress: progress
+                    ) { path in
+                        var walk = SizingWalk(path: path)
+                        walk.skipping = skipping
+                        return walk
+                    }
                 }
             })
         guard let outcome else {

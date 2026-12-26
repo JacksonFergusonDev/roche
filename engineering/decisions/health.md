@@ -1,6 +1,6 @@
 # Saying when Roche is partly blind
 
-On 2026-12-10 and 2026-12-16, disk alerts fired while no folder had been measured for hours or days, although file events were still being counted. Nothing said the "why" was missing. Both happened on the build from before the 2026-12-21 sizing fix, in which a quick folder that outgrew the pass budget was restarted every pass, so nothing else was measured. The few rows recorded around then fit that, but no log survives to confirm it.
+On 2026-12-10 and 2026-12-16, disk alerts fired while no folder had been measured for hours or days, although file events were still being counted. Nothing said the "why" was missing. Both happened on the build from before the 2026-12-21 sizing fix, in which a quick folder that outgrew the pass budget was restarted every pass, so nothing else was measured. The few rows recorded around then fit that. Later gaps of an hour or more, on the fixed build, were the CPU guard pausing sizing ([guardrails](guardrails.md)), as its faults in the system log show.
 
 ## Rule
 

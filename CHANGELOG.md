@@ -4,6 +4,7 @@ What changed in each release of Roche, for people using it. Add entries under Un
 
 ## Unreleased
 
+- Roche no longer stops measuring folders for an hour at a time when something else it does is using the CPU, such as keeping up with a burst of file changes.
 - The menu shows one short line when something keeps Roche from seeing everything, such as folder measuring being paused or readings falling behind. It shows nothing when all is well.
 - `rochectl doctor` checks that Roche is running and can see what it should: up to date readings and folder sizes, Full Disk Access, paused or stuck folder measuring, notifications and the history database. It says what to do about anything that's wrong.
 - When Roche hasn't measured folders recently, disk alerts, the menu and `rochectl disk` say so, instead of saying it couldn't find what used the space.

@@ -32,8 +32,8 @@ final class StallWatcher: Sendable {
         checkOwnCost(heartbeat)
     }
 
-    /// Roche must never be the cause of the problem it reports: too much CPU pauses folder sizing for an hour, and a
-    /// footprint far past what Roche needs (most likely a leak) relaunches it.
+    /// Roche must never be the cause of the problem it reports: too much CPU spent sizing folders pauses sizing for an
+    /// hour, other high CPU use is logged, and a footprint far past what Roche needs (most likely a leak) relaunches it.
     private func checkOwnCost(_ heartbeat: Heartbeat) {
         var usage = rusage()
         getrusage(RUSAGE_SELF, &usage)
@@ -48,13 +48,24 @@ final class StallWatcher: Sendable {
         }
         let footprint = status == 0 ? info.ri_phys_footprint : 0
         let uptime = Double(DispatchTime.now().uptimeNanoseconds) / 1e9
-        switch budget.withLock({ $0.record(uptime: uptime, cpu: cpu, footprint: footprint) }) {
+        let (decision, pause) = budget.withLock {
+            (
+                $0.record(uptime: uptime, cpu: cpu, sizing: heartbeat.sizingCPU, footprint: footprint),
+                $0.pauseDuration
+            )
+        }
+        switch decision {
         case .ok:
             break
-        case .shedLoad(let average):
+        case .shedLoad(let average, let sizing):
             log.fault(
-                "Roche averaged \(average * 100, format: .fixed(precision: 2))% CPU; pausing folder sizing for an hour")
-            heartbeat.pauseOptionalWork(for: 3600)
+                "Roche averaged \(average * 100, format: .fixed(precision: 2))% CPU, \(sizing * 100, format: .fixed(precision: 2))% sizing folders; pausing folder sizing for an hour"
+            )
+            heartbeat.pauseOptionalWork(for: pause)
+        case .overBudget(let average, let sizing):
+            log.error(
+                "Roche averaged \(average * 100, format: .fixed(precision: 2))% CPU, \(sizing * 100, format: .fixed(precision: 2))% sizing folders; not pausing sizing"
+            )
         case .relaunch(let footprint):
             relaunchIfAllowed(because: "memory footprint \(footprint / 1_048_576) MB")
         }

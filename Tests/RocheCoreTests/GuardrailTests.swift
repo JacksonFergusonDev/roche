@@ -75,22 +75,62 @@ import Testing
         #expect(nextHour)
     }
 
-    @Test func ownCostTriggersLoadSheddingAndRelaunch() {
-        var budget = SelfBudget()
-        let footprint: UInt64 = 30 << 20
-        // 0.1% CPU over ten minutes: fine.
-        let calm = (0...10).map { budget.record(uptime: Double($0) * 60, cpu: Double($0) * 0.06, footprint: footprint) }
-        #expect(calm.allSatisfy { $0 == .ok })
-        // Then 5% for ten minutes.
-        let busy = (11...21).map {
-            budget.record(uptime: Double($0) * 60, cpu: 0.6 + Double($0 - 10) * 3, footprint: footprint)
+    /// Feeds a budget one reading a minute at steady total and sizing CPU shares, from `start` for `minutes`.
+    func readings(
+        _ budget: inout SelfBudget, from start: Int, minutes: Int, total: Double, sizing: Double
+    ) -> [SelfBudget.Decision] {
+        (start...start + minutes).map { minute in
+            budget.record(
+                uptime: Double(minute) * 60, cpu: Double(minute) * 60 * total, sizing: Double(minute) * 60 * sizing,
+                footprint: 30 << 20)
         }
-        // It sheds load once per window, not every minute.
-        let shed = busy.filter { if case .shedLoad = $0 { true } else { false } }
-        #expect(shed.count == 1)
-        #expect(busy.filter { $0 != .ok }.count == 1)
-        let leak = budget.record(uptime: 2000, cpu: 100, footprint: 300 << 20)
+    }
+
+    func count(_ decisions: [SelfBudget.Decision]) -> (shed: Int, over: Int) {
+        (
+            decisions.count { if case .shedLoad = $0 { true } else { false } },
+            decisions.count { if case .overBudget = $0 { true } else { false } }
+        )
+    }
+
+    @Test func sizingIsPausedOnlyWhenItIsMuchOfTheOverrun() {
+        var calm = SelfBudget()
+        let quiet = readings(&calm, from: 0, minutes: 30, total: 0.001, sizing: 0.001)
+        #expect(quiet.allSatisfy { $0 == .ok })
+        // The averages logged on a real Mac, with sizing inside its budget: something else is using the CPU.
+        for total in [0.0202, 0.0237, 0.0441] {
+            var budget = SelfBudget()
+            let decisions = count(readings(&budget, from: 0, minutes: 30, total: total, sizing: 0.004))
+            #expect(decisions.shed == 0)
+            #expect(decisions.over == 3)
+        }
+        var runaway = SelfBudget()
+        #expect(count(readings(&runaway, from: 0, minutes: 10, total: 0.03, sizing: 0.02)).shed == 1)
+        // Over its own budget but a small part of a much larger overrun.
+        var storm = SelfBudget()
+        #expect(count(readings(&storm, from: 0, minutes: 10, total: 0.10, sizing: 0.01)).shed == 0)
+    }
+
+    @Test func thePauseIsNotExtendedWhileItLasts() {
+        var budget = SelfBudget()
+        let decisions = readings(&budget, from: 0, minutes: 69, total: 0.05, sizing: 0.04)
+        #expect(count(decisions).shed == 1)
+        // Once it has ended, a sizing overrun pauses again.
+        let later = readings(&budget, from: 70, minutes: 20, total: 0.05, sizing: 0.04)
+        #expect(count(later).shed == 1)
+    }
+
+    @Test func aLeakRelaunches() {
+        var budget = SelfBudget()
+        let leak = budget.record(uptime: 2000, cpu: 100, sizing: 0, footprint: 300 << 20)
         #expect(leak == .relaunch(footprint: 300 << 20))
+    }
+
+    @Test func sizingCPUIsCountedFromTheThreadThatDidIt() {
+        let heartbeat = Heartbeat()
+        let sum = heartbeat.measuringSizing { (0..<3_000_000).reduce(0) { $0 &+ $1 } }
+        #expect(sum > 0)
+        #expect(heartbeat.sizingCPU > 0)
     }
 
     @Test func pausedOptionalWorkResumes() {
