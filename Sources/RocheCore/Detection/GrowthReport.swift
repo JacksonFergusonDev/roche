@@ -6,8 +6,18 @@ public struct BucketGrowth: Codable, Sendable, Equatable {
     public var startBytes: UInt64
     public var endBytes: UInt64
     public var status: BucketStatus
+    /// Set when several folders are reported as one, such as a project's worktrees. `path` is then the folder that
+    /// holds them.
+    public var name: String?
+    /// How many folders a named entry combines.
+    public var folders: Int?
 
-    public init(path: String, startBytes: UInt64, endBytes: UInt64, status: BucketStatus = .ok) {
+    public init(
+        path: String, startBytes: UInt64, endBytes: UInt64, status: BucketStatus = .ok, name: String? = nil,
+        folders: Int? = nil
+    ) {
+        self.name = name
+        self.folders = folders
         self.path = path
         self.startBytes = startBytes
         self.endBytes = endBytes
@@ -15,7 +25,7 @@ public struct BucketGrowth: Codable, Sendable, Equatable {
     }
 
     public var change: Int64 { Int64(clamping: endBytes) - Int64(clamping: startBytes) }
-    public var displayName: String { BucketNaming.displayName(path) }
+    public var displayName: String { name ?? BucketNaming.displayName(path) }
 }
 
 /// Buckets ranked by growth over a window, against how much free space fell in that window.
@@ -67,7 +77,7 @@ public struct GrowthReport: Codable, Sendable, Equatable {
                 path: entry.first.path, startBytes: new ? 0 : bytes(entry.first), endBytes: bytes(entry.last),
                 status: entry.last.status)
         }
-        let nested = Self.removingNested(buckets)
+        let combined = WorktreeRollup.apply(Self.removingNested(buckets))
             .sorted { ($0.change, $1.path) > ($1.change, $0.path) }
 
         let inWindow = disk.filter { $0.time >= start && $0.time <= now }
@@ -78,7 +88,7 @@ public struct GrowthReport: Codable, Sendable, Equatable {
             drop = 0
         }
         let unreadable = byPath.filter(\.value.unreadable).map(\.key).sorted()
-        return GrowthReport(window: window, buckets: nested, freeDrop: drop, unreadable: unreadable)
+        return GrowthReport(window: window, buckets: combined, freeDrop: drop, unreadable: unreadable)
     }
 
     /// Whether the earliest sample in a window shows the folder was created inside it. An app bundle is left out,

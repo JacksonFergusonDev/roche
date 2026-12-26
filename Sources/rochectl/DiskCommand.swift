@@ -79,6 +79,9 @@ struct Disk: AsyncParsableCommand {
             for bucket in growth.buckets {
                 rows.append([
                     "  " + BucketNaming.abbreviate(bucket.path)
+                        + (bucket.name.map {
+                            " (\($0), \(bucket.folders ?? 1) folder\(bucket.folders == 1 ? "" : "s"))"
+                        } ?? "")
                         + (bucket.status == .unreadable ? " (partly unreadable)" : ""),
                     Format.diskChange(bucket.change), Format.disk(bucket.endBytes),
                 ])

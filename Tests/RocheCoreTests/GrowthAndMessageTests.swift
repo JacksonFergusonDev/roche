@@ -146,6 +146,71 @@ import Testing
     }
 }
 
+@Suite struct WorktreeRollupTests {
+    func grew(_ path: String, _ bytes: UInt64) -> BucketSize {
+        BucketSize(time: 100, path: path, bytes: bytes, status: .ok, created: 90)
+    }
+
+    func report(_ sizes: [BucketSize]) -> GrowthReport {
+        GrowthReport.compute(window: 3600, now: 200, sizes: sizes, disk: [])
+    }
+
+    @Test func siblingWorktreesReadAsOneCause() {
+        let root = "/Users/x/code/app"
+        let result = report([
+            grew("\(root)/.claude/worktrees/one/target", 30),
+            grew("\(root)/.claude/worktrees/two/target", 20),
+            grew("\(root)/.claude/worktrees/two/web/node_modules", 5),
+            grew("\(root)/.other/worktrees/three/target", 4),
+            grew("\(root)/target", 9),
+            grew("/Users/x/Downloads", 40),
+        ])
+        #expect(result.buckets.map(\.displayName) == ["app worktrees", "Downloads", "app/target"])
+        #expect(result.buckets[0].change == 59)
+        #expect(result.buckets[0].folders == 4)
+        // Reveal points at the folder that holds most of the growth.
+        #expect(result.buckets[0].path == "\(root)/.claude/worktrees")
+        #expect(result.explained == 108)
+    }
+
+    @Test func aSingleWorktreeKeepsItsOwnFolderAsThePath() {
+        let path = "/Users/x/code/app/.claude/worktrees/one/target"
+        let result = report([grew(path, 30)])
+        #expect(result.buckets.map(\.path) == [path])
+        #expect(result.buckets.map(\.displayName) == ["app worktrees"])
+    }
+
+    @Test func netChangeCountsShrinkingWorktreesAndNestedBucketsCountOnce() {
+        let root = "/Users/x/code/app"
+        let sizes = [
+            // The project folder itself includes its worktrees.
+            BucketSize(time: 0, path: root, bytes: 100, status: .ok),
+            BucketSize(time: 100, path: root, bytes: 130, status: .ok),
+            grew("\(root)/.claude/worktrees/new/target", 40),
+            BucketSize(time: 0, path: "\(root)/.claude/worktrees/old/target", bytes: 10, status: .ok),
+            BucketSize(time: 100, path: "\(root)/.claude/worktrees/old/target", bytes: 0, status: .missing),
+        ]
+        let result = report(sizes)
+        #expect(result.buckets.map(\.displayName) == ["app worktrees"])
+        #expect(result.explained == 30)
+    }
+
+    @Test(arguments: [
+        ("/Users/x/.codex/worktrees/1a2b/app/target", "codex worktrees"),
+        ("/Users/x/code/app/local/worktrees/mobile/target", "app worktrees"),
+        ("/Users/x/worktrees/mobile/target", "Worktrees"),
+        ("/Users/x/.tool/inner/worktrees/app/branch/target", "inner worktrees"),
+    ])
+    func worktreeNames(path: String, name: String) {
+        #expect(WorktreeRollup.location(path)?.name == name)
+    }
+
+    @Test(arguments: ["/Users/x/code/app/target", "/Users/x/code/worktrees", "/worktrees"])
+    func otherFoldersAreNotWorktrees(path: String) {
+        #expect(WorktreeRollup.location(path) == nil)
+    }
+}
+
 @Suite struct MessageTests {
     let gib: UInt64 = 1 << 30
 
