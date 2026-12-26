@@ -384,6 +384,51 @@ import Testing
         #expect(message.actionTitles == ["Show details", "Snooze 1 hour"])
     }
 
+    @Test func staleMeasurementsAreSaidRatherThanNotFound() {
+        var nothing = report(drop: 14_000_000_000, [])
+        nothing.noteMeasurements(last: 0, now: 30 * 60 + 1)
+        #expect(
+            MessageWriter().message(for: diskAlert(nothing)).body
+                == "6.2 GB free of 500 GB. Free space fell 14 GB in the last 3 hours. Roche hasn't measured folders recently, so it can't say what used the space."
+        )
+        var never = report(drop: 14_000_000_000, [])
+        never.noteMeasurements(last: nil, now: 0)
+        #expect(never.unmeasured == true)
+
+        var partial = report(drop: 10_000_000_000, [("A", 8_000_000_000)])
+        partial.noteMeasurements(last: 0, now: 3600)
+        #expect(
+            partial.summary(namingFolders: true).suffix(2) == [
+                "Most of it: A +8.0 GB.", "Roche hasn't measured folders recently, so this may be out of date.",
+            ])
+
+        var small = report(drop: 0, [])
+        small.noteMeasurements(last: 0, now: 3600)
+        #expect(small.summary(namingFolders: true) == ["Roche hasn't measured folders recently."])
+    }
+
+    @Test func measurementsGoStaleAfterHalfAnHourOrSoonerWhilePaused() {
+        func unmeasured(_ age: TimeInterval, paused: Bool) -> Bool? {
+            var report = report(drop: 0, [])
+            report.noteMeasurements(last: 1000, now: 1000 + age, paused: paused)
+            return report.unmeasured
+        }
+        #expect(unmeasured(30 * 60, paused: false) == false)
+        #expect(unmeasured(30 * 60 + 1, paused: false) == true)
+        #expect(unmeasured(10 * 60, paused: true) == false)
+        #expect(unmeasured(10 * 60 + 1, paused: true) == true)
+    }
+
+    @Test func theEngineMarksAlertsFromStaleMeasurements() {
+        var engine = MonitorEngine()
+        let size = BucketSize(time: 1000, path: "/Users/x/A", bytes: 1, status: .ok)
+        engine.ingest([size])
+        #expect(engine.bestGrowthReport(now: 1060).unmeasured == false)
+        #expect(engine.growthReport(window: 3600, now: 1000 + 3600).unmeasured == true)
+        engine.sizingPaused = true
+        #expect(engine.bestGrowthReport(now: 1000 + 11 * 60).unmeasured == true)
+    }
+
     @Test func withoutADropNothingIsClaimedToExplainIt() {
         let grown = diskAlert(report(drop: 0, [("A", 2_000_000_000), ("B", 50_000_000)]))
         #expect(

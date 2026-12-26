@@ -353,7 +353,7 @@ actor Monitor {
             diskState: engine.disk.state,
             diskReason: engine.disk.reason,
             diskReasons: engine.currentDiskReasons,
-            growth: report,
+            growth: engine.noted(report, now: now),
             caches: caches,
             snapshotCount: engine.snapshotCount,
             recentAlerts: recentAlerts,
