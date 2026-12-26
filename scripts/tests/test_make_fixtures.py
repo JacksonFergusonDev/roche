@@ -1,3 +1,4 @@
+import itertools
 import json
 from pathlib import Path
 
@@ -15,6 +16,15 @@ def test_every_case_writes_time_ordered_json_lines(tmp_path: Path) -> None:
         times = [r["time"] for r in records]
         assert times == sorted(times), name
         assert {r["kind"] for r in records} <= {"memory", "apps", "disk", "bucket"}
+
+
+def test_restarting_bursts_outlast_the_episode_exit() -> None:
+    records = list(CASES["thrashing-restarts"]())
+    heavy = [r["time"] for r in records if r["kind"] == "memory" and r["pressure"] > 1]
+    lulls = [b - a for a, b in itertools.pairwise(heavy) if b - a > 5]
+    # Each lull has to be longer than the 3 quiet minutes that end an episode.
+    assert len(lulls) == 3
+    assert min(lulls) > 180 + 45
 
 
 def test_generation_is_deterministic(tmp_path: Path) -> None:

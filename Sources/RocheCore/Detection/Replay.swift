@@ -7,6 +7,8 @@ public struct ReplayResult: Codable, Sendable {
         public var offset: TimeInterval
         public var alert: Alert
         public var message: AlertMessage
+        /// Whether the notification ceiling let it through. Nil when the replay didn't apply one.
+        public var delivered: Bool?
     }
 
     public struct Transition: Codable, Sendable, Equatable {
@@ -26,8 +28,9 @@ public struct ReplayResult: Codable, Sendable {
 public enum Replay {
     public static func run(
         _ records: [FixtureRecord], settings: RocheSettings = RocheSettings(),
-        writer: MessageWriter = MessageWriter()
+        writer: MessageWriter = MessageWriter(), budget: NotificationBudget? = nil
     ) -> ReplayResult {
+        var budget = budget
         var engine = MonitorEngine(settings: settings)
         let start = records.first?.time ?? 0
         var events: [ReplayResult.Event] = []
@@ -35,10 +38,24 @@ public enum Replay {
         var thrashingState = engine.thrashing.state
         var diskState = engine.disk.state
         var peak = 0.0
+        // Folder sizes raise no alerts, so a run of them goes in at once, as the app's do. One at a time, the engine
+        // would trim its folder history for every row.
+        var sizes: [BucketSize] = []
         for record in records {
+            if case .bucket(let size) = record {
+                sizes.append(size)
+                continue
+            }
+            engine.ingest(sizes)
+            sizes.removeAll(keepingCapacity: true)
             for alert in engine.ingest(record) {
-                events.append(.init(offset: alert.time - start, alert: alert, message: writer.message(for: alert)))
-                engine.completeNotification(for: alert, accepted: true)
+                // As in the app, which notifies through the ceiling and tells the engine whether it got out.
+                let delivered = budget?.allow(at: alert.time)
+                events.append(
+                    .init(
+                        offset: alert.time - start, alert: alert, message: writer.message(for: alert),
+                        delivered: delivered))
+                engine.completeNotification(for: alert, accepted: delivered ?? true)
             }
             if case .memory = record { peak = max(peak, engine.thrashing.averageSwapRate) }
             if engine.thrashing.state != thrashingState {
