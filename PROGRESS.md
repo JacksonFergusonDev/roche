@@ -29,4 +29,5 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 ## Next
 
+- Decide how ordinary low disk warnings should rearm: 6 of 11 low disk periods get none. The candidates are in [backtest](engineering/decisions/backtest.md#open-ordinary-low-disk-warnings-go-missing).
 - User-only manual checks in [manual-checks.md](engineering/manual-checks.md): launch at login across a logout, and the Full Disk Access hint.
