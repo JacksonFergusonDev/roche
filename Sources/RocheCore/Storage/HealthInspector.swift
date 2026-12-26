@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 /// Gathers what `Health.evaluate` needs from a database, without writing to it or creating it.
 public enum HealthInspector {
@@ -7,23 +8,50 @@ public enum HealthInspector {
     public static func input(
         databaseURL url: URL, now: TimeInterval, lastWake: TimeInterval?, appStatus: HealthInput.AppStatus?
     ) async -> HealthInput {
-        guard FileManager.default.fileExists(atPath: url.path) else {
-            return HealthInput(
-                now: now, app: appStatus ?? .notRunning, lastWake: lastWake, database: DatabaseHealth(exists: false))
+        var input = HealthInput(
+            now: now, app: appStatus ?? .notRunning, lastWake: lastWake, database: DatabaseHealth(exists: false))
+        guard FileManager.default.fileExists(atPath: url.path) else { return input }
+        input.database.exists = true
+        input.historyRead = false
+
+        /// Keeps the first failure; what was gathered before it still counts.
+        func failed(_ error: any Error) {
+            guard input.database.error == nil else { return }
+            input.database.error = "\(error)"
+            if let code = (error as? SQLiteError)?.code, code == SQLITE_CORRUPT || code == SQLITE_NOTADB {
+                input.database.damaged = true
+            }
         }
+
+        let store: Store
         do {
-            let store = try Store(readingOnly: url)
-            var input = HealthInput(
-                now: now, app: appStatus ?? .notRunning, lastWake: lastWake,
-                database: DatabaseHealth(
-                    exists: true, bytes: store.fileSize(), schemaVersion: await store.schemaVersion))
-            // A newer or broken database may not answer these; the schema and integrity checks say why.
-            input.database.integrityProblems = try await store.integrityProblems()
+            store = try Store(readingOnly: url)
+        } catch {
+            failed(error)
+            return input
+        }
+        let version = await store.schemaVersion
+        input.database.schemaVersion = version
+        if version > Store.latestSchemaVersion { return input }
+        if version == 0 {
+            // An empty file: nothing has been recorded in it yet.
+            input.database = DatabaseHealth(exists: false)
+            input.historyRead = true
+            return input
+        }
+        input.database.bytes = store.fileSize()
+        do {
             let memory = try await store.latestMemorySample()
             let disk = try await store.latestDiskSample()
             input.lastMemorySample = memory?.time
             input.lastDiskSample = disk?.time
             input.diskAvailableBytes = disk?.availableBytes
+            input.historyRead = true
+            if appStatus == nil {
+                let newest = [memory?.time, disk?.time].compactMap { $0 }.max()
+                let fresh = newest.map { now - $0 <= Health.samplesStaleAfter } ?? false
+                input.app = fresh ? .running(since: nil) : .notRunning
+            }
             input.lastMeasurement = try await store.latestMeasurementTime()
             // Events are counted by the hour, so the latest may be as late as the end of that hour.
             input.lastEvents = try await store.latestEventHour().map { min($0 + 3600, now) }
@@ -35,16 +63,15 @@ public enum HealthInspector {
                 quarantine.expire(now: now)
                 input.setAsideFolders = quarantine.paths.count
             }
-            if appStatus == nil {
-                let newest = [memory?.time, disk?.time].compactMap { $0 }.max()
-                let fresh = newest.map { now - $0 <= Health.samplesStaleAfter } ?? false
-                input.app = fresh ? .running(since: nil) : .notRunning
-            }
-            return input
         } catch {
-            return HealthInput(
-                now: now, app: appStatus ?? .notRunning, lastWake: lastWake,
-                database: DatabaseHealth(exists: true, error: "\(error)"))
+            failed(error)
         }
+        do {
+            input.database.integrityProblems = try await store.integrityProblems()
+            input.database.damaged = input.database.damaged || input.database.integrityProblems?.isEmpty == false
+        } catch {
+            failed(error)
+        }
+        return input
     }
 }

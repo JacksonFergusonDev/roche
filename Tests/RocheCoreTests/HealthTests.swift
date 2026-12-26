@@ -187,8 +187,14 @@ import Testing
         #expect(severity(.databaseSchema) { $0.database.schemaVersion = Store.latestSchemaVersion - 1 } == .notice)
         #expect(severity(.databaseSchema) { $0.database.schemaVersion = Store.latestSchemaVersion + 1 } == .problem)
         var input = healthy()
-        input.database = DatabaseHealth(exists: true, error: "not a database")
+        input.database = DatabaseHealth(exists: true, error: "not a database", damaged: true)
+        input.historyRead = false
         #expect(Health.evaluate(input).attention.map(\.id) == [.databaseIntegrity])
+        #expect(check(input, .databaseIntegrity)?.action?.contains("move roche.sqlite aside") == true)
+        input.database = DatabaseHealth(exists: true, error: "database is locked")
+        #expect(check(input, .databaseIntegrity)?.action == nil)
+        #expect(check(input, .databaseIntegrity)?.message.contains("couldn't be opened: database is locked") == true)
+        input.historyRead = true
         input.database = DatabaseHealth(exists: false)
         input.app = .notRunning
         #expect(Health.evaluate(input).attention.map(\.id) == [.app, .history])
@@ -218,7 +224,69 @@ import Testing
         try junk.write(to: url)
         let input = await inspect(url)
         #expect(input.database.error != nil)
+        #expect(input.database.damaged)
         #expect(try Data(contentsOf: url) == junk)
+    }
+
+    /// A database with a fresh sample of each kind, closed again.
+    func recorded(at url: URL) async throws {
+        let store = try Store(url: url)
+        let memory = MemorySample(
+            time: now - 30, pressure: .normal, swapInRate: 0, swapOutRate: 0, compressionRate: 0,
+            decompressionRate: 0, pageInRate: 0, compressorBytes: 0, swapUsedBytes: 0, physicalBytes: 1)
+        try await store.write(
+            SampleBatch(
+                memory: [memory],
+                disk: [DiskSample(time: now - 30, availableBytes: 5, importantAvailableBytes: 5, totalBytes: 10)]))
+    }
+
+    func attention(_ url: URL) async -> [HealthCheck] {
+        Health.evaluate(await inspect(url, appStatus: .running(since: now - 86_400))).attention
+    }
+
+    @Test func aCopyWithoutItsSidecarFilesIsNotCalledDamaged() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.file("roche.sqlite")
+        try await recorded(at: url)
+        for suffix in ["-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+        let input = await inspect(url)
+        #expect(input.database.error == nil)
+        #expect(input.app == .running(since: nil))
+    }
+
+    @Test func aNewerSchemaIsTheOnlyThingReported() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.file("roche.sqlite")
+        try await recorded(at: url)
+        do {
+            let database = try SQLiteDatabase(path: url.path)
+            try database.setUserVersion(Migrations.all.count + 1)
+            try database.execute("DROP TABLE disk_samples")
+        }
+        #expect(await attention(url).map(\.id) == [.databaseSchema])
+    }
+
+    @Test func anEmptyFileHasNoHistoryAndIsNotDamaged() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.file("roche.sqlite")
+        try Data().write(to: url)
+        let checks = await attention(url)
+        #expect(checks.contains { $0.id == .history && $0.message == "There's no history yet." })
+        #expect(!checks.contains { $0.id == .databaseIntegrity })
+    }
+
+    @Test func aFailurePartWayKeepsWhatWasReadAndDoesNotSuggestMovingTheFile() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.file("roche.sqlite")
+        try await recorded(at: url)
+        try SQLiteDatabase(path: url.path).execute("DROP TABLE bucket_sizes")
+        let input = await inspect(url)
+        #expect(input.lastMemorySample == now - 30)
+        #expect(input.historyRead)
+        #expect(!input.database.damaged)
+        let check = Health.evaluate(input).checks.first { $0.id == .databaseIntegrity }
+        #expect(check?.severity == .problem)
+        #expect(check?.action == nil)
     }
 
     @Test func readsHistoryAndStateWithoutChangingThem() async throws {

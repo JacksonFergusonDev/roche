@@ -102,15 +102,18 @@ public struct DatabaseHealth: Sendable, Equatable {
     public var exists: Bool
     public var bytes: UInt64?
     public var schemaVersion: Int?
-    /// Set when the database exists but couldn't be read.
+    /// Why some or all of the database couldn't be read.
     public var error: String?
+    /// The failure says the file itself is broken, rather than busy, locked or out of reach.
+    public var damaged: Bool
     /// What `PRAGMA quick_check` found wrong; empty when it passed, nil when it wasn't run.
     public var integrityProblems: [String]?
 
     public init(
         exists: Bool, bytes: UInt64? = nil, schemaVersion: Int? = nil, error: String? = nil,
-        integrityProblems: [String]? = nil
+        integrityProblems: [String]? = nil, damaged: Bool = false
     ) {
+        self.damaged = damaged
         self.exists = exists
         self.bytes = bytes
         self.schemaVersion = schemaVersion
@@ -140,6 +143,8 @@ public struct HealthInput: Sendable {
     /// Folders set aside for a week because measuring them got stuck.
     public var setAsideFolders: Int
     public var database: DatabaseHealth
+    /// False when reading failed before the latest samples were in hand, so their absence means nothing.
+    public var historyRead = true
 
     public init(
         now: TimeInterval, app: AppStatus, lastWake: TimeInterval? = nil, lastMemorySample: TimeInterval? = nil,
@@ -197,6 +202,10 @@ public enum Health {
 
     public static func evaluate(_ input: HealthInput) -> HealthReport {
         let database = databaseChecks(input.database)
+        // Nothing else about a newer database can be trusted to mean what this build thinks it does.
+        if (input.database.schemaVersion ?? 0) > Store.latestSchemaVersion {
+            return HealthReport(checks: database.filter { $0.id == .databaseSchema })
+        }
         guard case .running(let started) = input.app else {
             let app = HealthCheck(
                 .app, .problem, "Roche isn't running, so nothing is being watched.", action: "Open Roche.")
@@ -204,7 +213,7 @@ public enum Health {
         }
         var checks = [HealthCheck(.app, .ok, "Roche is running.")]
         // An unreadable database says nothing about what the app has been doing.
-        if input.database.error == nil {
+        if input.historyRead {
             checks += watchingChecks(input, since: [started, input.lastWake].compactMap { $0 }.max())
         }
         return HealthReport(checks: checks + database)
@@ -323,14 +332,17 @@ public enum Health {
         guard database.exists else {
             return [HealthCheck(.history, .notice, "There's no history yet.", action: "Open Roche to start recording.")]
         }
-        if let error = database.error {
-            return [
-                HealthCheck(
-                    .databaseIntegrity, .problem, "Roche's history database can't be read: \(error).",
-                    action: "Quit Roche, move roche.sqlite aside and open Roche again.")
-            ]
-        }
         var checks: [HealthCheck] = []
+        let moveAside = "Quit Roche, move roche.sqlite aside and open Roche again."
+        if let error = database.error {
+            checks.append(
+                database.damaged
+                    ? HealthCheck(
+                        .databaseIntegrity, .problem, "Roche's history database is damaged: \(error).",
+                        action: moveAside)
+                    : HealthCheck(
+                        .databaseIntegrity, .problem, "Roche's history database couldn't be opened: \(error)."))
+        }
         if let bytes = database.bytes {
             if bytes > databaseTargetBytes {
                 checks.append(
@@ -342,12 +354,12 @@ public enum Health {
                 checks.append(HealthCheck(.databaseSize, .ok, "Roche's history takes \(Format.disk(bytes))."))
             }
         }
-        if let problems = database.integrityProblems {
+        if database.error == nil, let problems = database.integrityProblems {
             if let first = problems.first {
                 checks.append(
                     HealthCheck(
                         .databaseIntegrity, .problem, "Roche's history database is damaged: \(first).",
-                        action: "Quit Roche, move roche.sqlite aside and open Roche again."))
+                        action: moveAside))
             } else {
                 checks.append(HealthCheck(.databaseIntegrity, .ok, "The history database passed its check."))
             }
