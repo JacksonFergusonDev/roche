@@ -26,7 +26,7 @@ actor Attributor {
     /// Whether Roche has Full Disk Access, checked every pass so granting it takes effect within a minute.
     private var access = FolderAccess.current()
     /// Seconds of sizing work allowed per one-minute pass.
-    private let budget: Duration = .milliseconds(250)
+    private let budget = SizingPass.budget
     /// How long a walk may sit in one directory before the watchdog abandons it. Real directories, even with hundreds
     /// of thousands of entries, take well under a second.
     private let stuckLimit: TimeInterval = 30

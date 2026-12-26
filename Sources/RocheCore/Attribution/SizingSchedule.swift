@@ -44,6 +44,9 @@ public struct SizingPlan: Sendable, Equatable {
 
 /// One pass of sizing work, run off the actor so a blocking system call can't hold it.
 public enum SizingPass {
+    /// The sizing work allowed in each one-minute pass. See engineering/decisions/attribution-cost.md.
+    public static let budget: Duration = .milliseconds(250)
+
     public struct Outcome<Walk: ResumableWalk>: Sendable {
         public var finished: [Walk]
         /// Walks that used their slice without finishing, to continue next pass.

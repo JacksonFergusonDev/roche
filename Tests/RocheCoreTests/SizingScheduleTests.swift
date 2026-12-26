@@ -104,3 +104,91 @@ struct FakeWalk: ResumableWalk {
         #expect(outcome.unfinished.count == 4)
     }
 }
+
+/// The morning of 2026-12-25: about 880 small folders that kept changing, among them some that take seconds to walk,
+/// and six new worktree build folders that filled the disk. Drives the tracker and pass scheduling as the app does, a
+/// minute at a time, on a fake clock.
+@Suite struct BusyNewFoldersRegressionTests {
+    @Test func newBuildFoldersAreSizedSoonAndExplainTheDrop() throws {
+        let start: TimeInterval = 1_000_000
+        let appearance = 10  // minutes in
+        let small = (0..<880).map { "/Users/x/Library/Application Support/app\($0)" }
+        let slow = (0..<60).map { "/Users/x/Library/Caches/tool\($0)" }
+        let targets = (0..<6).map { "/Users/x/code/app/.claude/worktrees/agent-\($0)/target" }
+        let targetBytes: UInt64 = 8_000_000_000
+        let clock = FakeClock()
+
+        var tracker = BucketTracker()
+        var sizes = small.map { BucketSize(time: start, path: $0, bytes: 10_000_000, status: .ok, elapsed: 0.011) }
+        // Old enough to be due again from the first minute.
+        sizes += slow.map { BucketSize(time: start - 3600, path: $0, bytes: 1_000_000_000, status: .ok, elapsed: 2) }
+        tracker.restore(sizes)
+        var disk: [DiskSample] = []
+        var walks: [FakeWalk] = []
+        var deferredQuick = Set<String>()
+        var sizedAfter: [String: Int] = [:]  // minutes after appearing
+        var remeasured = 0
+        var slowRemeasured = 0
+
+        for minute in 1...180 {
+            let now = start + TimeInterval(minute) * 60
+            var events = Dictionary(uniqueKeysWithValues: (small + slow).map { ($0, 3) })
+            if minute >= appearance { for path in targets { events[path] = 1000 } }
+            tracker.record(events: events)
+
+            let entries = tracker.entries
+            let plan = SizingPlan(
+                due: tracker.due(now: now), walking: walks.map(\.path), entries: entries, budget: SizingPass.budget,
+                deferredQuick: deferredQuick)
+            let before = clock.now
+            let outcome = SizingPass.run(
+                plan: plan, active: walks, budget: SizingPass.budget, maximumWalks: 8, progress: SizingProgress(),
+                now: { clock.now }
+            ) { path in
+                let slowWalk = targets.contains(path) || slow.contains(path)
+                return FakeWalk(path: path, clock: clock, work: slowWalk ? .seconds(2) : .milliseconds(11))
+            }
+            #expect(clock.now - before <= SizingPass.budget)
+            walks = outcome.unfinished
+            if let path = outcome.deferredQuick { deferredQuick.insert(path) }
+
+            for walk in outcome.finished {
+                deferredQuick.remove(walk.path)
+                let isTarget = targets.contains(walk.path)
+                let isSlow = slow.contains(walk.path)
+                let result = SizeResult(
+                    path: walk.path, bytes: isTarget ? targetBytes : isSlow ? 1_000_000_000 : 10_000_000, files: 1,
+                    directories: 1, status: .ok, unreadableDirectories: 0, elapsed: isTarget || isSlow ? 2 : 0.011,
+                    created: isTarget ? start + TimeInterval(appearance) * 60 : start - 86_400)
+                sizes.append(tracker.record(result, at: now))
+                if isTarget {
+                    if sizedAfter[walk.path] == nil { sizedAfter[walk.path] = minute - appearance }
+                } else {
+                    if isSlow { slowRemeasured += 1 }
+                    remeasured += 1
+                }
+            }
+            let written = minute >= appearance ? UInt64(min(minute - appearance, 60)) * targetBytes * 6 / 60 : 0
+            let free = 80_000_000_000 - written
+            disk.append(
+                DiskSample(time: now, availableBytes: free, importantAvailableBytes: free, totalBytes: 500 << 30))
+        }
+
+        // Six walks of 2 seconds each in half of a quarter-second pass is 96 minutes of work.
+        #expect(sizedAfter.count == 6)
+        #expect(sizedAfter.values.allSatisfy { $0 <= 100 })
+        #expect(sizedAfter.values.filter { $0 <= 70 }.count >= 4)
+        // Folders measured before are still re-measured, small and slow.
+        #expect(remeasured > 1000)
+        #expect(slowRemeasured >= 3)
+
+        let report = GrowthReport.compute(window: 3 * 3600, now: start + 180 * 60, sizes: sizes, disk: disk)
+        #expect(report.meaningful.map(\.displayName) == ["app worktrees"])
+        #expect(report.meaningful.first?.folders == 6)
+        #expect(report.explainsMostOfDrop)
+        #expect(
+            report.summary(namingFolders: true) == [
+                "Free space fell 48 GB in the last 3 hours.", "Most of it: app worktrees +48 GB.",
+            ])
+    }
+}
