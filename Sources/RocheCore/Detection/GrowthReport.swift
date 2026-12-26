@@ -53,29 +53,39 @@ public struct GrowthReport: Codable, Sendable, Equatable {
 
     /// Lists buckets by size increase over `window` ending at `now`, using the earliest and latest size samples
     /// inside the window. A folder that was created inside the window, and so held nothing when it started, grew from
-    /// zero, even with a single sample. A missing folder counts as empty.
+    /// zero, even with a single sample. A missing folder counts as empty, and one found missing in the window starts
+    /// from its last sample before it, so `sizes` should include that sample however old it is. A sample that read
+    /// nothing of an unreadable folder is no starting point.
     public static func compute(
         window: TimeInterval, now: TimeInterval, sizes: [BucketSize], disk: [DiskSample]
     ) -> GrowthReport {
         let start = now - window
-        var byPath: [String: (first: BucketSize, last: BucketSize, unreadable: Bool)] = [:]
-        for size in sizes where size.time >= start && size.time <= now {
-            if var entry = byPath[size.path] {
-                if size.time < entry.first.time { entry.first = size }
-                if size.time >= entry.last.time { entry.last = size }
-                entry.unreadable = entry.unreadable || size.status == .unreadable
-                byPath[size.path] = entry
-            } else {
-                byPath[size.path] = (size, size, size.status == .unreadable)
+        var before: [String: BucketSize] = [:]
+        var inside: [String: [BucketSize]] = [:]
+        for size in sizes where size.time <= now {
+            if size.time >= start {
+                inside[size.path, default: []].append(size)
+            } else if (before[size.path]?.time ?? -.infinity) <= size.time {
+                before[size.path] = size
             }
         }
-        let buckets = byPath.values.compactMap { entry -> BucketGrowth? in
-            let new = wasCreated(entry.first, since: start)
-            guard new || entry.first.time < entry.last.time else { return nil }
+        var unreadable: [String] = []
+        let buckets = inside.compactMap { path, samples -> BucketGrowth? in
+            let samples = samples.sorted { $0.time < $1.time }
+            guard var first = samples.first, let last = samples.last else { return nil }
+            if samples.contains(where: { $0.status == .unreadable }) { unreadable.append(path) }
             func bytes(_ size: BucketSize) -> UInt64 { size.status == .missing ? 0 : size.bytes }
-            return BucketGrowth(
-                path: entry.first.path, startBytes: new ? 0 : bytes(entry.first), endBytes: bytes(entry.last),
-                status: entry.last.status)
+            if wasCreated(first, since: start) {
+                return BucketGrowth(path: path, startBytes: 0, endBytes: bytes(last), status: last.status)
+            }
+            if samples.contains(where: { $0.status == .missing }), let prior = before[path] {
+                first = prior
+            } else if first.status == .unreadable, first.bytes == 0, last.bytes > 0 {
+                // Access granted part way looks like growth from nothing: start from the first thing Roche could read.
+                first = samples.first { $0.status == .ok || $0.bytes > 0 } ?? last
+            }
+            guard first.time < last.time else { return nil }
+            return BucketGrowth(path: path, startBytes: bytes(first), endBytes: bytes(last), status: last.status)
         }
         let combined = WorktreeRollup.apply(Self.removingNested(buckets))
             .sorted { ($0.change, $1.path) > ($1.change, $0.path) }
@@ -87,8 +97,7 @@ public struct GrowthReport: Codable, Sendable, Equatable {
         } else {
             drop = 0
         }
-        let unreadable = byPath.filter(\.value.unreadable).map(\.key).sorted()
-        return GrowthReport(window: window, buckets: combined, freeDrop: drop, unreadable: unreadable)
+        return GrowthReport(window: window, buckets: combined, freeDrop: drop, unreadable: unreadable.sorted())
     }
 
     /// Whether the earliest sample in a window shows the folder was created inside it. An app bundle is left out,
@@ -99,10 +108,10 @@ public struct GrowthReport: Codable, Sendable, Equatable {
     }
 
     /// The window among `windows` that best explains the drop: the one where the most of the free-space drop is
-    /// accounted for by bucket growth. Within 10% of the best, the shorter window wins, since it's more specific.
+    /// accounted for by the folders an alert would name. Within 10% of the best, the shorter window wins, since it's more specific.
     public static func best(now: TimeInterval, sizes: [BucketSize], disk: [DiskSample]) -> GrowthReport {
         let reports = windows.map { compute(window: $0, now: now, sizes: sizes, disk: disk) }
-        func score(_ report: GrowthReport) -> Int64 { max(0, min(report.explained, max(report.freeDrop, 0))) }
+        func score(_ report: GrowthReport) -> Int64 { max(0, min(report.namedGrowth, max(report.freeDrop, 0))) }
         let top = reports.map(score).max() ?? 0
         if top == 0 {
             return reports.max { ($0.freeDrop, -$0.window) < ($1.freeDrop, -$1.window) } ?? reports[1]
@@ -111,8 +120,9 @@ public struct GrowthReport: Codable, Sendable, Equatable {
     }
 
     /// When a bucket and one inside it were both measured, keep the inner one only if it grew and explains most of the
-    /// outer one's growth (all of it, when the outer one didn't grow); otherwise keep the outer one. Avoids counting
-    /// the same bytes twice.
+    /// outer one's growth (all of it, when the outer one didn't change); otherwise keep the outer one. Avoids counting
+    /// the same bytes twice. An outer one that shrank is kept alongside the inner ones that grew: its shrinking is news
+    /// of its own, and only growth is added up.
     ///
     /// In byte order, every path starting with "folder/" forms one contiguous run, found by binary search. That keeps
     /// this near-linear with the 400 or so buckets a real Mac has; the direct rule was cubic and cost a quarter second.
@@ -135,7 +145,9 @@ public struct GrowthReport: Codable, Sendable, Equatable {
             }
             guard !inner.isEmpty else { continue }
             let innerGrowth = inner.map(\.change).filter { $0 > 0 }.reduce(0, +)
-            if innerGrowth > 0, Double(innerGrowth) >= Double(max(outer.change, 0)) * 0.8 {
+            if innerGrowth > 0, outer.change < 0 {
+                removed.formUnion(inner.filter { $0.change <= 0 }.map(\.path))
+            } else if innerGrowth > 0, Double(innerGrowth) >= Double(outer.change) * 0.8 {
                 removed.insert(outer.path)
             } else {
                 removed.formUnion(inner.map(\.path))

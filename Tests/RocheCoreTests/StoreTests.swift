@@ -139,6 +139,7 @@ import Testing
         )
         #expect(try await store.latestBucketSizes().map(\.bytes) == [300])
         #expect(try await store.latestBucketSizes().map(\.elapsed) == [0.25])
+        #expect(try await store.latestBucketSizes(before: 9).map(\.bytes) == [100])
     }
 
     @Test func alertsAndStateRoundTrip() async throws {

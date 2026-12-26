@@ -35,12 +35,14 @@ struct Disk: AsyncParsableCommand {
         let now = Date().timeIntervalSince1970
         let disk = try await store.diskSamples(since: now - max(seconds, 3600))
         let inWindow = disk.filter { $0.time >= now - seconds }
-        let sizes = try await store.bucketSizes(since: now - max(seconds, CacheUsage.maximumSampleAge))
+        let since = now - max(seconds, CacheUsage.maximumSampleAge)
+        let sizes = try await store.latestBucketSizes(before: since) + store.bucketSizes(since: since)
         let catalog = CacheCatalog(access: FolderAccess.current(), brewCache: Watchlist.resolveBrewCache())
         let caches = CacheUsage.report(sizes: sizes, window: seconds, now: now, catalog: catalog)
         var growth = GrowthReport.compute(window: seconds, now: now, sizes: sizes, disk: disk)
-        // Worded from the whole report, so `--top` doesn't change the verdict.
-        let summary = growth.summary(namingFolders: false)
+        // Worded from the whole report and naming its folders, so `--top` doesn't change what it says.
+        let summary = growth.freeDrop > 0 ? growth.summary(namingFolders: true) : []
+        let listed = Array(growth.meaningful.prefix(top))
         growth.buckets = Array(growth.buckets.prefix(top))
         let payload = Payload(
             window: seconds,
@@ -74,11 +76,11 @@ struct Disk: AsyncParsableCommand {
         }
 
         print("\nFolders by growth over the last \(window) (\(payload.bucketsTracked) tracked):")
-        if growth.buckets.isEmpty {
-            print("  No folder was sized twice in this window yet.")
-        } else {
+        if growth.meaningful.isEmpty {
+            print("  No folder grew enough to list.")
+        } else if !listed.isEmpty {
             var rows = [["  Folder", "Change", "Size"]]
-            for bucket in growth.buckets {
+            for bucket in listed {
                 rows.append([
                     "  " + BucketNaming.abbreviate(bucket.path)
                         + (bucket.name.map {

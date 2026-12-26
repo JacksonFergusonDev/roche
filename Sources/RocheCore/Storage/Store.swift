@@ -374,14 +374,16 @@ public actor Store {
         }
     }
 
-    /// The most recent size of every bucket, for deciding what to size next.
-    public func latestBucketSizes() throws -> [BucketSize] {
-        try database.prepare(
+    /// The most recent size of every bucket before `before`: all of them for deciding what to size next, and older
+    /// ones as the starting point for folders deleted since.
+    public func latestBucketSizes(before: TimeInterval = .infinity) throws -> [BucketSize] {
+        let statement = try database.prepare(
             """
             SELECT s.time, b.path, s.bytes, s.status, s.elapsed, s.created FROM bucket_sizes s JOIN buckets b ON b.id = s.bucket_id
-            WHERE s.time = (SELECT MAX(time) FROM bucket_sizes WHERE bucket_id = s.bucket_id)
-            """
-        ).rows {
+            WHERE s.time = (SELECT MAX(time) FROM bucket_sizes WHERE bucket_id = s.bucket_id AND time < ?)
+            """)
+        try statement.bind([.double(before)])
+        return try statement.rows {
             BucketSize(
                 time: $0.double(0), path: $0.text(1), bytes: $0.uint64(2),
                 status: BucketStatus(rawValue: $0.int(3)) ?? .ok, elapsed: $0.isNull(4) ? nil : $0.double(4),

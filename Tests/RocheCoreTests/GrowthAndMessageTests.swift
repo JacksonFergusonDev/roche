@@ -71,6 +71,56 @@ import Testing
         #expect(report.buckets.map(\.change) == [0, -50])
     }
 
+    @Test func aDeletedFolderIsSubtractedFromItsLastSizeBeforeTheWindow() {
+        let root = "/Users/x/code/app/.claude/worktrees"
+        let sizes = [
+            BucketSize(time: 100, path: "\(root)/old/target", bytes: 40_000_000_000, status: .ok),
+            BucketSize(time: 5000, path: "\(root)/old/target", bytes: 0, status: .missing),
+            BucketSize(time: 5000, path: "\(root)/new/target", bytes: 30_000_000_000, status: .ok, created: 4500),
+        ]
+        let report = GrowthReport.compute(window: 3600, now: 7200, sizes: sizes, disk: disk(100, 80))
+        #expect(report.buckets.map(\.change) == [-10_000_000_000])
+        #expect(report.meaningful.isEmpty)
+    }
+
+    @Test func aShrunkOuterFolderStaysBesideAnInnerOneThatGrew() {
+        let outer = BucketGrowth(path: "/p", startBytes: 50, endBytes: 10)
+        let inner = BucketGrowth(path: "/p/target", startBytes: 0, endBytes: 8)
+        #expect(GrowthReport.removingNested([outer, inner]) == [outer, inner])
+    }
+
+    @Test func gainingAccessIsNotGrowth() {
+        let sizes = [
+            BucketSize(time: 100, path: "/a", bytes: 0, status: .unreadable),
+            BucketSize(time: 200, path: "/a", bytes: 45, status: .ok),
+            BucketSize(time: 100, path: "/b", bytes: 0, status: .unreadable),
+            BucketSize(time: 200, path: "/b", bytes: 45, status: .unreadable),
+            BucketSize(time: 100, path: "/c", bytes: 0, status: .unreadable),
+            BucketSize(time: 200, path: "/c", bytes: 45, status: .ok),
+            BucketSize(time: 300, path: "/c", bytes: 50, status: .ok),
+        ]
+        let report = GrowthReport.compute(window: 3600, now: 400, sizes: sizes, disk: [])
+        #expect(report.buckets == [BucketGrowth(path: "/c", startBytes: 45, endBytes: 50)])
+    }
+
+    @Test func theBestWindowIsScoredByTheFoldersItWouldName() {
+        // In the last hour one folder grew 5 GB. Over 3 hours, many tiny ones add up to more.
+        var sizes = [
+            BucketSize(time: 82_800, path: "/big", bytes: 0, status: .ok),
+            BucketSize(time: 86_400, path: "/big", bytes: 5_000_000_000, status: .ok),
+        ]
+        for index in 0..<200 {
+            sizes.append(BucketSize(time: 76_000, path: "/t\(index)", bytes: 0, status: .ok))
+            sizes.append(BucketSize(time: 86_000, path: "/t\(index)", bytes: 90_000_000, status: .ok))
+        }
+        let disk = [(76_000.0, 100), (82_800, 82), (86_400, 70)].map { time, free in
+            DiskSample(
+                time: time, availableBytes: UInt64(free) * 1_000_000_000, importantAvailableBytes: 0,
+                totalBytes: 500_000_000_000)
+        }
+        #expect(GrowthReport.best(now: 86_400, sizes: sizes, disk: disk).window == 3600)
+    }
+
     @Test func aNewInnerFolderSurvivesAnOuterOneThatDidNotGrow() {
         let outer = BucketGrowth(path: "/p", startBytes: 100, endBytes: 100)
         let inner = BucketGrowth(path: "/p/x/target", startBytes: 0, endBytes: 90)
@@ -93,7 +143,9 @@ import Testing
                 let inner = buckets.filter { $0.path != outer.path && $0.path.hasPrefix(outer.path + "/") }
                 guard !inner.isEmpty else { continue }
                 let innerGrowth = inner.map(\.change).filter { $0 > 0 }.reduce(0, +)
-                if innerGrowth > 0, Double(innerGrowth) >= Double(max(outer.change, 0)) * 0.8 {
+                if innerGrowth > 0, outer.change < 0 {
+                    result.removeAll { b in inner.contains { $0.path == b.path && $0.change <= 0 } }
+                } else if innerGrowth > 0, Double(innerGrowth) >= Double(outer.change) * 0.8 {
                     result.removeAll { $0.path == outer.path }
                 } else {
                     result.removeAll { b in inner.contains { $0.path == b.path } }
@@ -310,6 +362,18 @@ import Testing
         #expect(!spread.explainsMostOfDrop)
     }
 
+    @Test func growthFarBeyondTheDropIsNotCalledMostOfIt() {
+        let double = report(drop: 1_000_000_000, [("A", 2_000_000_000)])
+        #expect(double.explainsMostOfDrop)
+        let clones = report(drop: 1_000_000_000, [("A", 2_100_000_000)])
+        #expect(!clones.explainsMostOfDrop)
+        #expect(
+            clones.summary(namingFolders: true) == [
+                "Free space fell 1.0 GB in the last 3 hours.", "Found growing: A +2.1 GB.",
+                "The folders grew more than free space fell, so not all of it may be new space.",
+            ])
+    }
+
     @Test func trivialGrowthIsDroppedAndNothingFoundIsSaidPlainly() {
         let alert = diskAlert(report(drop: 14_000_000_000, [("Caches", 1_000_000), ("OrbStack", 4_100)]))
         let message = MessageWriter().message(for: alert)
@@ -367,6 +431,15 @@ import Testing
         #expect(engine.thrashing.state != .thrashing)
         for t in stride(from: 600.0, to: 700, by: 5) { alerts += engine.ingest(memory(t, swap: 80 * MB)) }
         #expect(alerts.count == 2)
+    }
+
+    @Test func anOldSizeStaysUntilTheFolderIsSeenAgain() {
+        var engine = MonitorEngine()
+        let day = 86_400.0
+        engine.ingest([BucketSize(time: 0, path: "/a", bytes: 40, status: .ok)])
+        engine.ingest([BucketSize(time: 3 * day, path: "/b", bytes: 1, status: .ok)])
+        engine.ingest([BucketSize(time: 3 * day, path: "/a", bytes: 0, status: .missing)])
+        #expect(engine.growthReport(window: 3600, now: 3 * day).buckets.map(\.change) == [-40])
     }
 
     @Test func settingsChangesReachTheDetectors() {

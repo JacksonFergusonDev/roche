@@ -14,10 +14,16 @@ extension GrowthReport {
         return buckets.filter { $0.change >= floor }
     }
 
+    /// How much the folders an alert names grew together.
+    public var namedGrowth: Int64 { meaningful.prefix(Self.namedFolders).map(\.change).reduce(0, +) }
+
+    /// Whether the named folders grew by more than twice the drop, as clones and reinstalled files can: then their
+    /// growth doesn't say where the space went.
+    private var outgrowsDrop: Bool { namedGrowth / 2 > freeDrop }
+
     /// Whether the folders an alert names account for at least half of the drop.
     public var explainsMostOfDrop: Bool {
-        freeDrop >= Self.smallestDrop
-            && meaningful.prefix(Self.namedFolders).map(\.change).reduce(0, +) >= freeDrop - freeDrop / 2
+        freeDrop >= Self.smallestDrop && namedGrowth >= freeDrop - freeDrop / 2 && !outgrowsDrop
     }
 
     /// Sentences about the drop and what accounts for it. An alert names the folders; the menu and `rochectl disk`
@@ -35,6 +41,9 @@ extension GrowthReport {
         } else if explainsMostOfDrop {
             sentences.append(
                 namingFolders ? "Most of it: \(names)." : "The largest folders listed account for most of it.")
+        } else if outgrowsDrop {
+            if namingFolders { sentences.append("Found growing: \(names).") }
+            sentences.append("The folders grew more than free space fell, so not all of it may be new space.")
         } else {
             if namingFolders { sentences.append("Found growing: \(names).") }
             sentences.append("Most of the drop isn't accounted for.")

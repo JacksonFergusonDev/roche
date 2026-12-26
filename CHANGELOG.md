@@ -4,9 +4,9 @@ What changed in each release of Roche, for people using it. Add entries under Un
 
 ## Unreleased
 
-- Disk alerts say "Most of it" only when the named folders account for at least half of the lost space. Otherwise they say what was found and that the rest isn't accounted for, and leave out trivial changes.
+- Disk alerts say "Most of it" only when the named folders account for at least half of the lost space, and not far more than all of it. Otherwise they say what was found and why it doesn't add up, and leave out trivial changes. `rochectl disk` lists the same folders, with everything in `--json`.
 - Disk alerts, the menu and `rochectl disk` show a project's worktrees as one entry with their combined growth.
-- Disk growth now includes folders created during the period, even after a single measurement, and stops counting folders that have since been deleted.
+- Disk growth now includes folders created during the period, even after a single measurement, and subtracts folders you have since deleted.
 - Roche measures new, busy folders soon after they appear, such as the build folders of a new checkout, and keeps measuring them as they fill up.
 - Roche keeps measuring other folders when one folder suddenly takes longer to size.
 - See the biggest measured caches and tool storage in the Disk view and `rochectl disk`, even when they haven't grown lately. You can copy scoped cleanup commands for Cargo worktrees, uv, Homebrew, OrbStack and Docker, npm, pnpm and prek.
