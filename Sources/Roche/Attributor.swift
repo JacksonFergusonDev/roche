@@ -104,18 +104,8 @@ actor Attributor {
     }
 
     private func receive(_ batch: FileEventBatch) {
-        var counts: [String: Int] = [:]
         let catalog = CacheCatalog(access: access)
-        var cargoTargets: [String: Bool] = [:]
-        for path in batch.paths {
-            let bucket = bucketing.bucket(for: path) { target in
-                if let known = cargoTargets[target] { return known }
-                let known = catalog.isCargoTarget(target)
-                cargoTargets[target] = known
-                return known
-            }
-            if let bucket { counts[bucket, default: 0] += 1 }
-        }
+        var counts = bucketing.counts(of: batch.paths, isCargoTarget: catalog.isCargoTarget)
         if batch.mustRescan {
             // Events were dropped; treat every watchlist folder as changed.
             for path in watchlist { counts[path, default: 0] += 1 }

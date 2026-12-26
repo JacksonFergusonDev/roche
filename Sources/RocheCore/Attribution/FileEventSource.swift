@@ -59,7 +59,8 @@ public final class FSEventStreamSource: FileEventSource {
         let callback: FSEventStreamCallback = { _, info, count, pathsPointer, flagsPointer, idsPointer in
             guard let info else { return }
             let box = Unmanaged<HandlerBox>.fromOpaque(info).takeUnretainedValue()
-            let paths = Unmanaged<CFArray>.fromOpaque(pathsPointer).takeUnretainedValue() as? [String] ?? []
+            // C strings, not CF types: bridging an array of CFStrings costs more than everything else done per event.
+            let paths = pathsPointer.assumingMemoryBound(to: UnsafePointer<CChar>.self)
             var lastID: UInt64 = 0
             var rescan = false
             var kept: [String] = []
@@ -74,11 +75,11 @@ public final class FSEventStreamSource: FileEventSource {
                 {
                     rescan = true
                 }
-                if index < paths.count { kept.append(paths[index]) }
+                kept.append(String(cString: paths[index]))
             }
             box.handler(FileEventBatch(paths: kept, lastEventID: lastID, mustRescan: rescan))
         }
-        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagWatchRoot)
+        let flags = FSEventStreamCreateFlags(kFSEventStreamCreateFlagWatchRoot)
         guard
             let stream = FSEventStreamCreate(
                 nil, callback, &context, [root] as CFArray,
