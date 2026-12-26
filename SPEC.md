@@ -90,7 +90,7 @@ One notification per episode. Re-notify only if the episode continues for 15 min
 
 - Title: "Your Mac is short on memory"
 - Body: what is happening in one sentence, then the top three apps with footprint and recent growth. Example: "macOS is swapping heavily, which is why things feel slow. Google Chrome 9.1 GB (up 3.4 GB in the last hour), Xcode 6.2 GB, Slack 1.8 GB."
-- When the largest command-line app among the three has a known origin, end the body with it, after every figure: "test-runner: my-app, started from Terminal." The first sentence then drops "which is why things feel slow" to make room. Example: "macOS is swapping heavily. test-runner 40 GB (up 12 GB in the last hour), Slack 1.8 GB. test-runner: my-app, started from Terminal."
+- When the largest command-line app among the three has a known origin, and it is the top app or at least a quarter of the top app's footprint, put the origin beside its name, in a sentence of its own. The first sentence then drops "which is why things feel slow" to make room. Example: "macOS is swapping heavily. test-runner (my-app, from Terminal) 40 GB, up 12 GB in the last hour. Slack 1.8 GB, Browser 1.2 GB." Never explain a smaller command-line app instead.
 - Actions: **Quit <top app>** (graceful `NSRunningApplication.terminate()`, never force), **Show details** (opens the menu bar popover at the memory view), **Snooze 1 hour**.
 - If the top consumer is not an app that can be quit gracefully (a daemon or a CLI process), name it and offer **Open Activity Monitor** instead of a quit button. Make the activity monitor app a setting, since the user prefers NeoHtop; open it by bundle identifier, falling back to Activity Monitor.
 

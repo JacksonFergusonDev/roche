@@ -22,6 +22,18 @@ public struct ProcessOrigin: Codable, Sendable, Equatable {
         self.projectCount = projectCount
     }
 
+    /// "my-app, from Terminal", the short form that goes beside a name in a notification.
+    public var brief: String? {
+        var parts: [String] = []
+        if let project {
+            parts.append(mostlyProject ? "mostly \(project)" : project)
+        } else if let projectCount {
+            parts.append("\(projectCount) projects")
+        }
+        if let app { parts.append("\(mostlyApp ? "mostly " : "")from \(app)") }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
     /// "my-app, started from Terminal", or nil when nothing is known.
     public var summary: String? {
         var parts: [String] = []

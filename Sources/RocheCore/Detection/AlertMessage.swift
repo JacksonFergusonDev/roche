@@ -58,18 +58,14 @@ public struct MessageWriter: Sendable {
     // MARK: Memory
 
     public func message(for alert: ThrashingAlert) -> AlertMessage {
-        // Where the largest command-line app came from. It goes after every figure, so a cut-off notification loses
-        // it and not them, and the lead is shorter to make room.
-        let origin = alert.apps.prefix(3).lazy.filter { !$0.group.isApp }.compactMap { app in
-            app.origin?.summary.map { "\(app.group.name): \($0)." }
-        }.first
+        let shown = Array(alert.apps.prefix(3))
+        let explained = explained(among: shown)
         let state = alert.pressure == .critical ? "out of memory and swapping heavily" : "swapping heavily"
-        let lead = "macOS is \(state)" + (origin == nil ? ", which is why things feel slow." : ".")
-        let apps = alert.apps.prefix(3).map { describe($0, withGrowth: true) }
-        let appText = apps.isEmpty ? "" : apps.joined(separator: ", ") + "."
+        // With an origin to show, the lead is shorter to make room for it.
+        let lead = "macOS is \(state)" + (explained == nil ? ", which is why things feel slow." : ".")
         let minutes = max(1, Int(((alert.time - alert.episodeStart) / 60).rounded()))
         let opening = alert.isReminder ? "Still swapping heavily after \(minutes) minutes." : lead
-        let body = [opening, appText, origin ?? ""].filter { !$0.isEmpty }.joined(separator: " ")
+        let body = ([opening] + appSentences(shown, explained: explained)).joined(separator: " ")
 
         var actions: [(AlertAction, String)] = []
         if let top = alert.topApp {
@@ -84,15 +80,43 @@ public struct MessageWriter: Sendable {
         return AlertMessage(title: "Your Mac is short on memory", body: body, actions: actions)
     }
 
-    func describe(_ app: AlertApp, withGrowth: Bool) -> String {
-        var text = "\(app.group.name) \(Format.memory(app.group.footprintBytes))"
-        guard withGrowth, let growth = app.growth else { return text }
-        if let hour = growth.change60m, hour >= memoryGrowthFloor {
-            text += " (up \(Format.memory(UInt64(hour))) in the last hour)"
-        } else if let quarter = growth.change15m, quarter >= memoryGrowthFloor {
-            text += " (up \(Format.memory(UInt64(quarter))) in the last 15 minutes)"
+    /// Which of the listed apps to say the origin of: the largest command-line one, if it matters beside the top
+    /// app. A smaller one never stands in for it when its origin is unknown.
+    private func explained(among apps: [AlertApp]) -> (index: Int, origin: String)? {
+        guard let index = apps.firstIndex(where: { !$0.group.isApp }), let origin = apps[index].origin?.brief,
+            apps[index].group.footprintBytes >= apps[0].group.footprintBytes / 4
+        else { return nil }
+        return (index, origin)
+    }
+
+    /// The apps as one list, or with the explained app in a sentence of its own, so its origin and figures stay
+    /// together and apart from the others'.
+    private func appSentences(_ apps: [AlertApp], explained: (index: Int, origin: String)?) -> [String] {
+        func list(_ apps: some Sequence<AlertApp>) -> [String] {
+            let text = apps.map { describe($0, withGrowth: true) }.joined(separator: ", ")
+            return text.isEmpty ? [] : [text + "."]
         }
-        return text
+        guard let explained else { return list(apps) }
+        let app = apps[explained.index]
+        var sentence = "\(app.group.name) (\(explained.origin)) \(Format.memory(app.group.footprintBytes))"
+        if let growth = growthText(app) { sentence += ", \(growth)" }
+        return list(apps[..<explained.index]) + [sentence + "."] + list(apps[(explained.index + 1)...])
+    }
+
+    func describe(_ app: AlertApp, withGrowth: Bool) -> String {
+        let text = "\(app.group.name) \(Format.memory(app.group.footprintBytes))"
+        guard withGrowth, let growth = growthText(app) else { return text }
+        return "\(text) (\(growth))"
+    }
+
+    private func growthText(_ app: AlertApp) -> String? {
+        if let hour = app.growth?.change60m, hour >= memoryGrowthFloor {
+            return "up \(Format.memory(UInt64(hour))) in the last hour"
+        }
+        if let quarter = app.growth?.change15m, quarter >= memoryGrowthFloor {
+            return "up \(Format.memory(UInt64(quarter))) in the last 15 minutes"
+        }
+        return nil
     }
 
     // MARK: Disk

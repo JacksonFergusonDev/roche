@@ -6,45 +6,67 @@ import Testing
 @Suite struct OriginTextTests {
     private let gib: UInt64 = 1 << 30
 
-    private func app(_ name: String, _ gb: UInt64, origin: ProcessOrigin? = nil, bundle: Bool = false) -> AlertApp {
+    private func app(
+        _ name: String, _ gb: UInt64, up: UInt64? = nil, origin: ProcessOrigin? = nil, bundle: Bool = false
+    ) -> AlertApp {
         AlertApp(
             group: AppGroup(
                 key: name, name: name, bundlePath: bundle ? "/Applications/\(name).app" : nil,
                 footprintBytes: gb * gib, processCount: 1, largestPID: 1),
-            growth: nil, origin: origin)
+            growth: up.map { AppGrowth(change15m: nil, change60m: Int64($0 * gib)) }, origin: origin)
     }
 
     private func alert(_ apps: [AlertApp], reminder: Bool = false) -> ThrashingAlert {
         ThrashingAlert(
-            time: 600, episodeStart: 0, pressure: .warning, swapRate: 0, physicalBytes: 16 * gib, apps: apps,
+            time: 960, episodeStart: 0, pressure: .warning, swapRate: 0, physicalBytes: 16 * gib, apps: apps,
             topAppQuittable: false, isReminder: reminder)
+    }
+
+    private func body(_ apps: [AlertApp], reminder: Bool = false) -> String {
+        MessageWriter().message(for: alert(apps, reminder: reminder)).body
     }
 
     private let origin = ProcessOrigin(app: "Terminal", project: "my-app")
 
-    @Test func theNotificationNamesTheOriginAfterEveryFigure() {
-        let apps = [app("Browser", 9, bundle: true), app("test-runner", 40, origin: origin), app("cc", 2)]
+    @Test func theNotificationPutsTheOriginBesideTheName() {
+        let apps = [
+            app("test-runner", 40, up: 12, origin: origin), app("Slack", 12, up: 1, bundle: true),
+            app("Browser", 11, bundle: true),
+        ]
         let message = MessageWriter().message(for: alert(apps))
         #expect(
             message.body
-                == "macOS is swapping heavily. Browser 9.0 GB, test-runner 40 GB, cc 2.0 GB. test-runner: my-app, started from Terminal."
+                == "macOS is swapping heavily. test-runner (my-app, from Terminal) 40 GB, up 12 GB in the last hour. Slack 12 GB (up 1.0 GB in the last hour), Browser 11 GB."
         )
         #expect(message.actionTitles == ["Open Activity Monitor", "Show details", "Snooze 1 hour"])
     }
 
-    @Test func onlyTheLargestCommandLineAppIsExplained() {
-        let other = ProcessOrigin(project: "other")
-        let apps = [app("test-runner", 40, origin: origin), app("cc", 2, origin: other)]
-        let body = MessageWriter().message(for: alert(apps, reminder: true)).body
+    @Test func aCommandLineAppBelowTheTopKeepsItsPlace() {
+        let apps = [app("Browser", 20, bundle: true), app("test-runner", 10, origin: origin), app("cc", 2)]
         #expect(
-            body
-                == "Still swapping heavily after 10 minutes. test-runner 40 GB, cc 2.0 GB. test-runner: my-app, started from Terminal."
+            body(apps, reminder: true)
+                == "Still swapping heavily after 16 minutes. Browser 20 GB. test-runner (my-app, from Terminal) 10 GB. cc 2.0 GB."
         )
     }
 
-    @Test func anUnknownOriginLeavesTheMessageAsItWas() {
-        let body = MessageWriter().message(for: alert([app("test-runner", 40, origin: ProcessOrigin())])).body
-        #expect(body == "macOS is swapping heavily, which is why things feel slow. test-runner 40 GB.")
+    @Test func aSmallOrUnknownCommandLineAppIsNotExplained() {
+        let lead = "macOS is swapping heavily, which is why things feel slow. "
+        #expect(
+            body([app("Browser", 40, bundle: true), app("cc", 2, origin: origin)])
+                == lead + "Browser 40 GB, cc 2.0 GB.")
+        // The next one down doesn't stand in for an unknown one.
+        #expect(body([app("test-runner", 40), app("cc", 20, origin: origin)]) == lead + "test-runner 40 GB, cc 20 GB.")
+        #expect(
+            body([app("test-runner", 40, up: 3, origin: ProcessOrigin())])
+                == lead + "test-runner 40 GB (up 3.0 GB in the last hour).")
+    }
+
+    @Test func theShortFormSaysWhatIsPartial() {
+        #expect(
+            ProcessOrigin(app: "Terminal", project: "my-app", mostlyProject: true).brief
+                == "mostly my-app, from Terminal")
+        #expect(ProcessOrigin(app: "Terminal", projectCount: 3).brief == "3 projects, from Terminal")
+        #expect(ProcessOrigin(app: "Terminal", mostlyApp: true).brief == "mostly from Terminal")
     }
 
     /// The payload as builds before origins decode it.
