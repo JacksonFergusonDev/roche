@@ -36,8 +36,9 @@ public struct SizingPlan: Sendable, Equatable {
                 events[path] = entries[path]?.eventsSinceSized
                 continue
             }
-            // A quarter of the budget is about the smallest slice quick folders get, so only those that fit are quick.
-            if !deferredQuick.contains(path), Duration.seconds(entry.lastElapsed) < budget / 4 {
+            // Quick folders can get as little as an eighth of the budget, so only those that fit that are quick: a
+            // quick walk that runs out of time is thrown away.
+            if !deferredQuick.contains(path), Duration.seconds(entry.lastElapsed) < budget / 8 {
                 quick.append(path)
             } else {
                 again.append(path)

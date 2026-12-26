@@ -31,7 +31,7 @@ public struct MonitorEngine: Sendable {
     private var trendHistory: [DiskSample] = []
     private var swapUsed: UInt64 = 0
     private var bucketHistory: [BucketSize] = []
-    /// When a folder was last measured, for saying so when measuring has fallen behind.
+    /// When a folder was last measured, for the health checks.
     public private(set) var lastMeasured: TimeInterval?
     /// Whether folder measuring is too far behind to explain a drop (`BucketTracker.isBehind`). The app sets this.
     public var behind = false

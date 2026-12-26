@@ -128,6 +128,28 @@ struct FakeWalk: ResumableWalk {
         #expect(spent()["/quiet"] == budget * 3 / 4 / 4)
     }
 
+    @Test func aFolderTooBigForTheSmallestQuickSliceLosesNoWork() {
+        let clock = FakeClock()
+        // A very busy new folder leaves quick folders 31 ms, an eighth of the pass.
+        var entries = [
+            "/busy": entry(sized: false, elapsed: 0), "/medium": entry(sized: true, elapsed: 0.045),
+            "/tiny": entry(sized: true, elapsed: 0.005), "/slow": entry(sized: true, elapsed: 5),
+        ]
+        entries["/busy"]?.eventsSinceSized = 5000
+        let plan = SizingPlan(
+            due: ["/busy", "/medium", "/tiny", "/slow"], walking: [], entries: entries, budget: budget,
+            deferredQuick: [], now: 100_000)
+        let outcome = pass(
+            plan, clock: clock,
+            work: [
+                "/busy": .seconds(9), "/medium": .milliseconds(45), "/tiny": .milliseconds(5), "/slow": .seconds(5),
+            ])
+        // Nothing is started only to be thrown away, so nothing behind it has to wait.
+        #expect(outcome.deferredQuick == nil)
+        #expect(outcome.finished.map(\.path) == ["/tiny"])
+        #expect(outcome.unfinished.contains { $0.path == "/medium" && $0.spent > .zero })
+    }
+
     @Test func slowWalksOnOneSideLeaveSlotsForTheOther() {
         let clock = FakeClock()
         let slow = (0..<4).map { FakeWalk(path: "/slow\($0)", clock: clock, work: .seconds(60)) }
