@@ -149,6 +149,7 @@ import Testing
         input.state = AppHealthState()
         #expect(check(input, .fullDiskAccess) == nil)
         #expect(check(input, .notifications) == nil)
+        #expect(check(input, .sizingPause) == nil)
         #expect(Health.evaluate(input).status == .ok)
     }
 

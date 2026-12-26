@@ -244,7 +244,7 @@ public enum Health {
         let sizing = state.sizing
         if let pause = sizing?.pause {
             checks.append(HealthCheck(.sizingPause, .notice, "Folder measuring is paused because \(pause.reason)."))
-        } else {
+        } else if sizing != nil {
             checks.append(HealthCheck(.sizingPause, .ok, "Folder measuring isn't paused."))
         }
 
