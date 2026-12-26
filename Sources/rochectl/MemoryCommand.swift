@@ -20,6 +20,8 @@ struct Memory: AsyncParsableCommand {
     struct Row: Encodable {
         var group: AppGroup
         var growth: AppGrowth?
+        /// Where a command-line group came from, when known.
+        var origin: ProcessOrigin?
     }
 
     func run() async throws {
@@ -36,15 +38,18 @@ struct Memory: AsyncParsableCommand {
             history = []
         }
         let growth = AppGrowth.compute(current: current, history: history)
+        var resolver = OriginResolver()
+        let origins = resolver.origins(
+            for: groups, processes: processes, fullDiskAccess: FolderAccess.probeFullDiskAccess())
 
         if output.json {
             try Output.json(
                 Payload(
                     time: now, skippedProcesses: skipped,
-                    apps: groups.map { Row(group: $0, growth: growth[$0.key]) }))
+                    apps: groups.map { Row(group: $0, growth: growth[$0.key], origin: origins[$0.key]) }))
             return
         }
-        print(MemoryTable.render(groups, growth: growth))
+        print(MemoryTable.render(groups, growth: growth, origins: origins))
         if history.isEmpty {
             print("\nNo history yet, so growth is unknown. Growth appears once the Roche app has been running.")
         }

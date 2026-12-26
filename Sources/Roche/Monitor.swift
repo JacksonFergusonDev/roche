@@ -51,6 +51,12 @@ actor Monitor {
     private var previousReading: MemoryReading?
     private var lastAppSample: TimeInterval?
     private var lastStoredAppSample: TimeInterval = 0
+    /// The processes behind the latest app sample, for working out where its command-line groups came from.
+    private var lastProcesses: [ProcessRecord] = []
+    private var originResolver = OriginResolver()
+    /// When the app sample whose origins the engine has was taken.
+    private var originsSample: TimeInterval?
+    private var menuOpen = false
     private var lastDiskSample: TimeInterval?
     private var lastPrune: TimeInterval = 0
     private var pending = SampleBatch()
@@ -180,6 +186,8 @@ actor Monitor {
                 let sample = MemorySample(from: previous, to: reading)
             else { return }
             pending.memory.append(sample)
+            // This sample can raise an alert about the apps already measured.
+            if reading.pressure > .normal { resolveOrigins() }
             var alerts = engine.ingest(sample)
             if schedule.appsDue(now: reading.time, last: lastAppSample, pressure: reading.pressure) {
                 alerts += sampleApps(at: reading.time)
@@ -197,6 +205,11 @@ actor Monitor {
         let apps = AppSample(
             time: time, groups: AppGrouping.topGroups(processes, limit: 20), skippedProcesses: skipped)
         lastAppSample = time
+        lastProcesses = processes
+        // Set before the engine sees the sample, which can raise an alert at once.
+        engine.origins = [:]
+        originsSample = nil
+        if originsNeeded { resolveOrigins(for: apps) }
         // Detection uses every sample; history only needs one a minute for 15- and 60-minute growth, which keeps
         // 14 days of app samples near 12 MB even when pressure stays elevated for days.
         if time - lastStoredAppSample >= schedule.appInterval - 1 {
@@ -204,6 +217,30 @@ actor Monitor {
             pending.apps.append(apps)
         }
         return engine.ingest(apps)
+    }
+
+    /// Origins are only looked up when something is about to show them: the menu, or an alert while memory is short.
+    private var originsNeeded: Bool {
+        menuOpen || engine.thrashing.state != .calm || (engine.latestMemory?.pressure ?? .normal) > .normal
+    }
+
+    /// Looks up where the command-line groups on show came from, once per app sample. `apps` is the sample about to
+    /// go to the engine; without it, the one it already has.
+    private func resolveOrigins(for apps: AppSample? = nil) {
+        guard let apps = apps ?? engine.latestApps, apps.time == lastAppSample, originsSample != apps.time else {
+            return
+        }
+        originsSample = apps.time
+        engine.origins = originResolver.origins(
+            for: Array(apps.groups.prefix(MonitorEngine.shownAppCount)), processes: lastProcesses,
+            fullDiskAccess: appHealth.fullDiskAccess ?? false)
+    }
+
+    func setMenuOpen(_ open: Bool) async {
+        menuOpen = open
+        guard open else { return }
+        resolveOrigins()
+        await publish()
     }
 
     /// Measures apps now instead of at the next scheduled sample, when an app quits or the menu opens, so the list
@@ -396,7 +433,6 @@ actor Monitor {
             caches = engine.cacheUsage(window: 3 * 3600, now: now, catalog: cacheCatalog)
             cachedGrowth = (now, report, caches)
         }
-        let growth = engine.appGrowth()
         return MonitorSnapshot(
             memory: engine.latestMemory,
             thrashingState: engine.thrashing.state,
@@ -404,7 +440,7 @@ actor Monitor {
             memoryHeadline: engine.thrashing.status.headline(pressure: engine.thrashing.latestPressure),
             recentSwapRate: engine.thrashing.recentSwapRate,
             swapWindowRate: engine.thrashing.averageSwapRate,
-            apps: (engine.latestApps?.groups ?? []).prefix(5).map { AlertApp(group: $0, growth: growth[$0.key]) },
+            apps: engine.shownApps(),
             disk: engine.latestDisk,
             forecast: engine.latestForecast,
             diskState: engine.disk.state,
@@ -466,6 +502,7 @@ actor Monitor {
     /// Alerts describing the current state, for the Settings test button.
     func testAlerts() -> [Alert] {
         let now = Date().timeIntervalSince1970
+        resolveOrigins()
         var alerts: [Alert] = [.thrashing(engine.currentThrashingAlert(now: now))]
         if let disk = engine.currentDiskAlert(now: now) { alerts.append(.disk(disk)) }
         return alerts

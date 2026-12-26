@@ -215,7 +215,10 @@ struct AppList: View {
         ForEach(apps, id: \.group.key) { app in
             HStack(spacing: 6) {
                 AppIcon(bundlePath: app.group.bundlePath)
-                Text(app.group.name).lineLimit(1)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(app.group.name).lineLimit(1)
+                    OriginCaption(origin: app.origin)
+                }
                 Spacer()
                 if showGrowth, let change = app.growth?.change60m ?? app.growth?.change15m, abs(change) >= 64 << 20 {
                     Text(Format.memoryChange(change))
@@ -224,6 +227,17 @@ struct AppList: View {
                 }
                 Text(Format.memory(app.group.footprintBytes)).monospacedDigit().foregroundStyle(.secondary)
             }
+        }
+    }
+}
+
+/// The project and app a command-line group came from, when known.
+struct OriginCaption: View {
+    var origin: ProcessOrigin?
+
+    var body: some View {
+        if let text = origin?.summary {
+            Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(text)
         }
     }
 }
@@ -305,6 +319,7 @@ struct MemorySection: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Text(app.group.name).lineLimit(1)
                         Text(growthText(app.growth)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                        OriginCaption(origin: app.origin)
                     }
                     Spacer()
                     Text(Format.memory(app.group.footprintBytes)).monospacedDigit()

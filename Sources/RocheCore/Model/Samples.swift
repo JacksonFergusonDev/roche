@@ -132,11 +132,14 @@ public struct ProcessRecord: Codable, Sendable, Equatable {
     public var pid: Int32
     public var path: String
     public var footprintBytes: UInt64
+    /// When the process started, in `mach_absolute_time` units. With the pid it identifies the process.
+    public var startAbsTime: UInt64?
 
-    public init(pid: Int32, path: String, footprintBytes: UInt64) {
+    public init(pid: Int32, path: String, footprintBytes: UInt64, startAbsTime: UInt64? = nil) {
         self.pid = pid
         self.path = path
         self.footprintBytes = footprintBytes
+        self.startAbsTime = startAbsTime
     }
 }
 

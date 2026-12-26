@@ -2,7 +2,7 @@
 
 Roche lives in your Mac's menu bar and warns you before things grind to a halt.
 
-- **When your Mac starts swapping heavily**, you get one notification naming the apps using the most memory and how much each grew, with a button to quit the biggest one.
+- **When your Mac starts swapping heavily**, you get one notification naming the apps using the most memory and how much each grew, with a button to quit the biggest one. For command-line tools such as compilers and test runs, it also says which project they're working in and which app you started them from, when it can tell.
 - **When your disk is filling up**, you get a warning based on how fast free space is falling, such as "Your disk will be full in about 40 minutes", naming the folders that grew. It comes well before macOS says anything.
 
 Roche keeps a compact history, so it can tell you what changed, not only what is big. It stays out of the way, and it never quits, deletes or changes anything unless you click a button.
