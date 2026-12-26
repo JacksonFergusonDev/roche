@@ -17,11 +17,12 @@ struct Doctor: AsyncParsableCommand {
     func run() async throws {
         // Only the app's own database says anything about the app that's running.
         let isDefault = database.url.standardizedFileURL == Store.defaultURL.standardizedFileURL
-        let appStatus: HealthInput.AppStatus? =
-            isDefault ? SystemState.runningAppStart().map { .running(since: $0) } ?? .notRunning : nil
-        let input = await HealthInspector.input(
+        // No process found by name still leaves the app running if its samples are fresh.
+        let copies = isDefault ? SystemState.runningAppStarts() : []
+        var input = await HealthInspector.input(
             databaseURL: database.url, now: Date().timeIntervalSince1970, lastWake: SystemState.lastWake(),
-            appStatus: appStatus)
+            appStatus: copies.min().map { .running(since: $0) })
+        input.runningCopies = copies.count
         let report = Health.evaluate(input)
         if output.json {
             try Output.json(Payload(databasePath: database.url.path, status: report.status, checks: report.checks))

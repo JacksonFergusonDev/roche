@@ -49,14 +49,16 @@ public enum HealthInspector {
             input.diskAvailableBytes = disk?.availableBytes
             input.historyRead = true
             if appStatus == nil {
-                let newest = [memory?.time, disk?.time].compactMap { $0 }.max()
+                let newest = [memory?.time, disk?.time].compactMap { $0 }.filter { $0 <= now + Health.clockSlack }.max()
                 let fresh = newest.map { now - $0 <= Health.samplesStaleAfter } ?? false
                 input.app = fresh ? .running(since: nil) : .notRunning
             }
             input.lastMeasurement = try await store.latestMeasurementTime()
             input.recentEvents = try await store.eventCount(since: now - BucketTracker.behindAfter)
             let state = try await store.allState()
-            input.state = AppHealthState.decode(state[AppHealthState.stateKey]) ?? AppHealthState()
+            let saved = state[AppHealthState.stateKey]
+            input.state = AppHealthState.decode(saved) ?? AppHealthState()
+            input.stateUnreadable = saved != nil && AppHealthState.decode(saved) == nil
             if let json = state["sizing.quarantine"],
                 var quarantine = try? JSONDecoder().decode(SizingQuarantine.self, from: Data(json.utf8))
             {

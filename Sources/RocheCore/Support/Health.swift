@@ -19,7 +19,8 @@ public enum HealthSeverity: String, Codable, Sendable, Comparable {
 
 public struct HealthCheck: Codable, Sendable, Equatable {
     public enum ID: String, Codable, Sendable {
-        case app, memorySamples, diskSamples, sizingPause, folderMeasurements, stuckFolders, fullDiskAccess, history
+        case app, appCopies, appState, memorySamples, diskSamples, sizingPause, folderMeasurements, stuckFolders,
+            fullDiskAccess, history
         case databaseSize, databaseIntegrity, databaseSchema, notifications
     }
 
@@ -40,6 +41,12 @@ public struct HealthCheck: Codable, Sendable, Equatable {
 /// Why folder measuring, which is optional work, is waiting.
 public enum SizingPause: String, Codable, Sendable, CaseIterable {
     case cpu, lowBattery, lowPowerMode, heat
+    /// A reason saved by a newer version.
+    case unknown
+
+    public init(from decoder: any Decoder) throws {
+        self = SizingPause(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
 
     public var reason: String {
         switch self {
@@ -47,6 +54,7 @@ public enum SizingPause: String, Codable, Sendable, CaseIterable {
         case .lowBattery: "your battery is low"
         case .lowPowerMode: "Low Power Mode is on"
         case .heat: "your Mac is hot"
+        case .unknown: "of something this version doesn't know about"
         }
     }
 }
@@ -61,6 +69,13 @@ public struct Backlog: Codable, Sendable, Equatable {
     public init(since: TimeInterval? = nil, progressing: Bool = false) {
         self.since = since
         self.progressing = progressing
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            since: try? values.decodeIfPresent(TimeInterval.self, forKey: .since),
+            progressing: (try? values.decodeIfPresent(Bool.self, forKey: .progressing)) ?? false)
     }
 }
 
@@ -81,6 +96,16 @@ public struct SizingState: Codable, Sendable, Equatable {
         self.stuckWalks = stuckWalks
         self.stopped = stopped
     }
+
+    // State may come from an older or newer Roche: what's missing or unrecognized is left out, not fatal.
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            pause: try? values.decodeIfPresent(SizingPause.self, forKey: .pause),
+            backlog: try? values.decodeIfPresent(Backlog.self, forKey: .backlog),
+            stuckWalks: (try? values.decodeIfPresent(Int.self, forKey: .stuckWalks)) ?? 0,
+            stopped: (try? values.decodeIfPresent(Bool.self, forKey: .stopped)) ?? false)
+    }
 }
 
 /// What only the running app knows, saved under `stateKey` whenever it changes so `rochectl` can see it. A nil field
@@ -99,6 +124,15 @@ public struct AppHealthState: Codable, Sendable, Equatable {
         if let backlog = sizing?.backlog { return backlog.since != nil }
         return recentEvents >= BucketTracker.behindEvents
             && (lastMeasurement.map { now - $0 > BucketTracker.behindAfter } ?? true)
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            sizing: try? values.decodeIfPresent(SizingState.self, forKey: .sizing),
+            fullDiskAccess: try? values.decodeIfPresent(Bool.self, forKey: .fullDiskAccess),
+            notificationsAllowed: try? values.decodeIfPresent(Bool.self, forKey: .notificationsAllowed),
+            historyPaused: try? values.decodeIfPresent(Bool.self, forKey: .historyPaused))
     }
 
     public static func decode(_ json: String?) -> AppHealthState? {
@@ -166,6 +200,10 @@ public struct HealthInput: Sendable {
     /// True when this was read from the database, so it stops where saving history stopped. The app's own readings are
     /// live whether or not they're saved.
     public var fromDatabase = false
+    /// The app saved state that can't be read at all.
+    public var stateUnreadable = false
+    /// How many copies of the app are running, when that was counted.
+    public var runningCopies = 0
 
     public init(
         now: TimeInterval, app: AppStatus, lastWake: TimeInterval? = nil, lastMemorySample: TimeInterval? = nil,
@@ -208,7 +246,9 @@ public struct HealthReport: Codable, Sendable, Equatable {
             switch $0.id {
             case .memorySamples, .diskSamples, .sizingPause, .folderMeasurements, .history: true
             case .stuckFolders: $0.severity == .problem
-            case .app, .fullDiskAccess, .notifications, .databaseSize, .databaseIntegrity, .databaseSchema: false
+            case .app, .appCopies, .appState, .fullDiskAccess, .notifications, .databaseSize, .databaseIntegrity,
+                .databaseSchema:
+                false
             }
         }
     }
@@ -220,8 +260,18 @@ public enum Health {
     /// Below this much free space Roche stops adding to its history, so it never takes the last of your disk.
     public static let historyFloorBytes: UInt64 = 1_000_000_000
     public static let databaseTargetBytes: UInt64 = 100_000_000
+    /// A time this far ahead of now comes from a clock that has since been set back, and says nothing.
+    static let clockSlack: TimeInterval = 60
 
     public static func evaluate(_ input: HealthInput) -> HealthReport {
+        var input = input
+        let latest = input.now + clockSlack
+        func known(_ time: TimeInterval?) -> TimeInterval? { time.flatMap { $0 > latest ? nil : $0 } }
+        input.lastWake = known(input.lastWake)
+        input.lastMemorySample = known(input.lastMemorySample)
+        input.lastDiskSample = known(input.lastDiskSample)
+        input.lastMeasurement = known(input.lastMeasurement)
+        if case .running(let since) = input.app { input.app = .running(since: known(since)) }
         let database = databaseChecks(input.database)
         // Nothing else about a newer database can be trusted to mean what this build thinks it does.
         if (input.database.schemaVersion ?? 0) > Store.latestSchemaVersion {
@@ -233,6 +283,15 @@ public enum Health {
             return HealthReport(checks: [app] + database)
         }
         var checks = [HealthCheck(.app, .ok, "Roche is running.")]
+        if input.runningCopies > 1 {
+            checks.append(
+                HealthCheck(
+                    .appCopies, .notice, "\(input.runningCopies) copies of Roche are running.",
+                    action: "Quit all but one."))
+        }
+        if input.stateUnreadable {
+            checks.append(HealthCheck(.appState, .notice, "Roche's saved app state couldn't be read."))
+        }
         // An unreadable database says nothing about what the app has been doing.
         if input.historyRead {
             checks += watchingChecks(input, since: [started, input.lastWake].compactMap { $0 }.max())
@@ -285,6 +344,8 @@ public enum Health {
                     .sizingPause, behind ? .problem : .notice,
                     "Roche paused folder measuring for up to an hour to limit its own CPU use, so it can't say what's using your disk."
                 ))
+        case .unknown?:
+            checks.append(HealthCheck(.sizingPause, .notice, "Folder measuring is paused."))
         case let pause?:
             checks.append(HealthCheck(.sizingPause, .notice, "Folder measuring is paused because \(pause.reason)."))
         case nil where sizing != nil:

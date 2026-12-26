@@ -102,6 +102,44 @@ import Testing
         #expect(Health.evaluate(input).status == .ok)
     }
 
+    @Test func timesAheadOfTheClockAreUnknownNotFresh() {
+        #expect(severity(.memorySamples) { $0.lastMemorySample = now + 60 } == .ok)
+        #expect(severity(.memorySamples) { $0.lastMemorySample = now + 61 } == .problem)
+        #expect(severity(.diskSamples) { $0.lastDiskSample = now + 86_400 } == .problem)
+        #expect(
+            severity(.memorySamples) {
+                $0.lastMemorySample = nil; $0.lastWake = now + 86_400
+            } == .problem)
+    }
+
+    @Test func morethanOneRunningCopyIsANotice() {
+        #expect(severity(.appCopies) { $0.runningCopies = 1 } == nil)
+        #expect(severity(.appCopies) { $0.runningCopies = 2 } == .notice)
+    }
+
+    @Test func stateFromAnOlderOrNewerRocheKeepsWhatItCan() throws {
+        let older = try #require(AppHealthState.decode(#"{"fullDiskAccess":false,"sizing":{}}"#))
+        #expect(older.fullDiskAccess == false)
+        #expect(older.sizing == SizingState())
+        #expect(older.notificationsAllowed == nil)
+        let newer = try #require(
+            AppHealthState.decode(
+                #"{"added":[1],"notificationsAllowed":"sometimes","historyPaused":true,"sizing":{"pause":"solarFlare","stuckWalks":2,"backlog":{"since":5,"extra":1}}}"#
+            ))
+        #expect(newer.sizing?.pause == .unknown)
+        #expect(newer.sizing?.stuckWalks == 2)
+        #expect(newer.sizing?.backlog?.since == 5)
+        #expect(newer.notificationsAllowed == nil)
+        #expect(newer.historyPaused == true)
+        var input = healthy()
+        input.state = newer
+        #expect(check(input, .sizingPause)?.message == "Folder measuring is paused.")
+        #expect(AppHealthState.decode("[]") == nil)
+        input.state = AppHealthState()
+        input.stateUnreadable = true
+        #expect(check(input, .appState)?.severity == .notice)
+    }
+
     @Test(arguments: [SizingPause.lowBattery, .lowPowerMode, .heat])
     func powerAndHeatPausesAreNotices(pause: SizingPause) {
         let input = behind(pause: pause)
@@ -282,6 +320,16 @@ import Testing
         let input = await inspect(url)
         #expect(input.database.error == nil)
         #expect(input.app == .running(since: nil))
+    }
+
+    @Test func unreadableStateIsFlaggedAndFutureSamplesDoNotMeanRunning() async throws {
+        let directory = try TemporaryDirectory()
+        let url = directory.file("roche.sqlite")
+        try await recorded(at: url)
+        try await Store(url: url).setState(AppHealthState.stateKey, "not json")
+        #expect(await inspect(url).stateUnreadable)
+        let earlier = await HealthInspector.input(databaseURL: url, now: now - 3600, lastWake: nil, appStatus: nil)
+        #expect(earlier.app == .notRunning)
     }
 
     @Test func aNewerSchemaIsTheOnlyThingReported() async throws {

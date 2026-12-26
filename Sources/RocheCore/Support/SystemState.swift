@@ -11,12 +11,12 @@ public enum SystemState {
         return Double(time.tv_sec) + Double(time.tv_usec) / 1e6
     }
 
-    /// When the running Roche app started, or nil if it isn't running. Lists every process, so it's for `rochectl`,
-    /// not for anything on a timer.
-    public static func runningAppStart() -> TimeInterval? {
+    /// When each running copy of the Roche app started. Lists every process, so it's for `rochectl`, not for anything
+    /// on a timer.
+    public static func runningAppStarts() -> [TimeInterval] {
         var pids = [pid_t](repeating: 0, count: Int(max(proc_listallpids(nil, 0), 0)) + 64)
         let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.size))
-        guard count > 0 else { return nil }
+        guard count > 0 else { return [] }
         var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
         var starts: [TimeInterval] = []
         for pid in pids.prefix(Int(count)) where pid > 0 {
@@ -29,6 +29,6 @@ public enum SystemState {
             guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { continue }
             starts.append(Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1e6)
         }
-        return starts.min()
+        return starts
     }
 }
