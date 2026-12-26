@@ -22,6 +22,7 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 ## Unresolved
 
+- Folder measuring still has gaps of 30 minutes to 2 hours while the Mac is awake, many about an hour long, which matches the CPU pause (the heat pause is also possible; no log survives). `rochectl doctor` and the menu now name the pause. If the CPU pause is the cause, find what Roche spends the time on. The menu's [health note](engineering/decisions/health.md) hasn't been checked by eye.
 - The thrashing recording uses the memory hog, the worst case. Real-app thrashing may be milder; record one if alerts seem late or missing.
 - Without Full Disk Access, guarded folders are skipped and the Trash and some container caches are reported as unreadable. This Mac now has Full Disk Access.
 - A disk alert could stay quiet through repeated drops to critical free space. The [December incident replay](engineering/disk-alert-reliability-plan.md) now verifies the independent critical warning in the implementation branch. Verify notification delivery with Focus on the installed build before closing the incident.
