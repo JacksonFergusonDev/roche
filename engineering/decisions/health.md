@@ -1,0 +1,24 @@
+# Saying when Roche is partly blind
+
+On 2026-12-10 and 2026-12-16, disk alerts fired while no folder had been measured for hours or days, although file events were still being counted. Nothing said the "why" was missing. Both happened on the build from before the 2026-12-21 sizing fix, in which a quick folder that outgrew the pass budget was restarted every pass, so nothing else was measured. The few rows recorded around then fit that, but no log survives to confirm it.
+
+## Rule
+
+One pure evaluation, `Health.evaluate` in RocheCore, turns stored history and state into checks with a severity, a sentence and what to do. `rochectl doctor` prints all of them and exits with status 1 when any is a problem. The menu shows one line from the same evaluation, computed with the rest of the snapshot, and raises no notifications.
+
+| Check | Not ok when |
+| --- | --- |
+| App | Not running (the only problem reported then, besides the database's own) |
+| Memory and disk readings | Older than 5 minutes |
+| Folder measurements | Older than 30 minutes while file events keep arriving; only a notice while paused or stopped, which have their own checks |
+| Pause, stuck folders | Folder measuring paused (CPU, battery, Low Power Mode, heat), folders set aside, or measuring stopped |
+| Full Disk Access, notifications, history | Off, off, or paused under 1 GB free |
+| Database (`rochectl` only, except size) | Over 100 MB, failing `PRAGMA quick_check`, or a different schema version |
+
+Nothing is overdue until the Mac has been awake and the app running that long (`kern.waketime` and the process start time), and measurements get 30 minutes to catch up after a pause.
+
+Disk alerts, the menu and `rochectl disk` say Roche hasn't measured folders recently, instead of that it couldn't find what used the space, when the newest measurement is over 30 minutes old, or over 10 while measuring is paused.
+
+## State
+
+The app saves what only it knows (pause, stuck walks, Full Disk Access, notifications, paused history) as JSON under `health.app` in the `state` table, only when it changes. `rochectl doctor` opens the database read-only, so it never creates or migrates it. A database from a build without this key skips the checks it can't answer. Notification status is rechecked when you open the menu or Settings, and hourly.

@@ -80,6 +80,13 @@ public struct AppHealthState: Codable, Sendable, Equatable {
     public var notificationsAllowed: Bool?
     public var historyPaused: Bool?
 
+    /// Whether folder measuring was paused or stopped when the app last said.
+    public var sizingPaused: Bool { sizing.map { $0.pause != nil || $0.stopped } ?? false }
+
+    public static func decode(_ json: String?) -> AppHealthState? {
+        json.flatMap { try? JSONDecoder().decode(AppHealthState.self, from: Data($0.utf8)) }
+    }
+
     public init(
         sizing: SizingState? = nil, fullDiskAccess: Bool? = nil, notificationsAllowed: Bool? = nil,
         historyPaused: Bool? = nil

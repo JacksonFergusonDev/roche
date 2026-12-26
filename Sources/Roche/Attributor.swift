@@ -35,6 +35,7 @@ actor Attributor {
     private var abandoned = 0
     private var quarantine = SizingQuarantine()
     private var passRunning = false
+    private var sizingState = SizingState()
 
     init(monitor: Monitor, heartbeat: Heartbeat) {
         self.monitor = monitor
@@ -53,6 +54,8 @@ actor Attributor {
         {
             quarantine = decoded
         }
+        await monitor.setFullDiskAccess(access.fullDiskAccess)
+        await reportSizing(pause: sizingPause())
         tracker.restore(
             await monitor.latestBucketSizes().filter { kept($0.path) },
             events: await monitor.bucketEvents(since: Date().timeIntervalSince1970 - 25 * 3600).filter { kept($0.path) }
@@ -133,15 +136,20 @@ actor Attributor {
             log.info("Full Disk Access \(latest.fullDiskAccess ? "granted" : "not granted")")
             apply(settings)
             await monitor.setCacheCatalog(CacheCatalog(access: access, brewCache: brewCache))
+            await monitor.setFullDiskAccess(access.fullDiskAccess)
         }
         let hour = (now / 3600).rounded(.down) * 3600
         let events = tracker.takePendingEvents().map { BucketEventCount(hour: hour, path: $0.key, events: $0.value) }
 
         var sizes: [BucketSize] = []
-        if let reason = sizingPauseReason() {
-            log.info("skipping sizing: \(reason, privacy: .public)")
+        let pause = sizingPause()
+        await reportSizing(pause: pause)
+        if let pause {
+            log.info("skipping sizing: \(pause.reason, privacy: .public)")
         } else {
             sizes = await sizeDue(now: now)
+            // A walk may have got stuck just now.
+            await reportSizing(pause: nil)
         }
 
         var snapshots: SnapshotCount?
@@ -158,14 +166,20 @@ actor Attributor {
 
     /// Why folder sizing should wait this pass, if it should: it's optional work, so it gives way to the battery, the
     /// Mac's temperature and Roche's own CPU budget.
-    private func sizingPauseReason() -> String? {
-        if heartbeat.optionalWorkPaused() { return "Roche's own CPU use was high" }
-        if PowerState.isLowBattery() { return "low battery" }
-        if ProcessInfo.processInfo.isLowPowerModeEnabled { return "Low Power Mode" }
-        if ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue {
-            return "the Mac is hot"
-        }
+    private func sizingPause() -> SizingPause? {
+        if heartbeat.optionalWorkPaused() { return .cpu }
+        if PowerState.isLowBattery() { return .lowBattery }
+        if ProcessInfo.processInfo.isLowPowerModeEnabled { return .lowPowerMode }
+        if ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue { return .heat }
         return nil
+    }
+
+    private func reportSizing(pause: SizingPause?) async {
+        if sizingState.pause != nil, pause == nil { sizingState.resumed = Date().timeIntervalSince1970 }
+        sizingState.pause = pause
+        sizingState.stuckWalks = abandoned
+        sizingState.stopped = abandoned >= maximumAbandoned
+        await monitor.setSizing(sizingState, setAside: quarantine.paths.count)
     }
 
     /// Sizes due buckets within the pass budget. `SizingPass` shares it between folders never measured and folders

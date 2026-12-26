@@ -25,6 +25,9 @@ struct MenuView: View {
             if let error = model.snapshot.storageError {
                 Notice(text: error, button: nil, action: {})
             }
+            if !model.snapshot.health.isEmpty {
+                HealthNote(checks: model.snapshot.health)
+            }
 
             switch model.section {
             case .overview: OverviewSection(model: model)
@@ -83,6 +86,23 @@ struct Notice: View {
         }
         .padding(8)
         .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
+    }
+}
+
+/// One quiet line about what's keeping Roche from seeing everything. Hovering lists the rest.
+struct HealthNote: View {
+    var checks: [HealthCheck]
+
+    var body: some View {
+        if let first = checks.first {
+            Label(text(first), systemImage: "info.circle")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .help(checks.map(text).joined(separator: "\n"))
+        }
+    }
+
+    private func text(_ check: HealthCheck) -> String {
+        [check.message, check.action].compactMap { $0 }.joined(separator: " ")
     }
 }
 

@@ -26,6 +26,8 @@ struct MonitorSnapshot: Sendable {
     var snoozedUntil: TimeInterval?
     var freeHistory: [DiskSample] = []
     var storageError: String?
+    /// What the menu's note says is keeping Roche from seeing everything, the most serious first. Empty when healthy.
+    var health: [HealthCheck] = []
 
     var isAlerting: Bool { memoryStatus == .thrashing || !diskReasons.isEmpty }
 }
@@ -57,8 +59,12 @@ actor Monitor {
     private var cacheCatalog = CacheCatalog(access: FolderAccess(fullDiskAccess: false))
     /// Whether history writes are paused because the disk is nearly full; see `flush`.
     private var historyPaused = false
-    /// Below this much free space Roche stops adding to its history, so it never takes the last of your disk.
-    private let historyFloor: UInt64 = 1_000_000_000
+    private let startedAt = Date().timeIntervalSince1970
+    /// What only the running app knows about its health, saved when it changes so `rochectl doctor` can read it.
+    private var appHealth = AppHealthState()
+    private var savedHealth: AppHealthState?
+    private var setAsideFolders = 0
+    private var lastEvents: TimeInterval?
 
     private let onSnapshot: @Sendable (MonitorSnapshot) async -> Void
     private let onAlert: @Sendable (Alert) async -> Bool
@@ -230,6 +236,7 @@ actor Monitor {
         engine.ingest(bucketSizes)
         if !bucketSizes.isEmpty { cachedGrowth = nil }
         if let snapshots { engine.ingest(snapshots) }
+        if !events.isEmpty { lastEvents = Date().timeIntervalSince1970 }
         pending.bucketSizes += bucketSizes
         pending.bucketEvents += events
         if let snapshots { pending.snapshots.append(snapshots) }
@@ -286,11 +293,13 @@ actor Monitor {
         let batch = pending
         pending = SampleBatch()
         let free = engine.latestDisk?.availableBytes ?? .max
-        if (free < historyFloor) != historyPaused {
-            historyPaused = free < historyFloor
+        if (free < Health.historyFloorBytes) != historyPaused {
+            historyPaused = free < Health.historyFloorBytes
             log.notice(
                 "history writes \(self.historyPaused ? "paused: under 1 GB free" : "resumed", privacy: .public)")
         }
+        appHealth.historyPaused = historyPaused
+        await saveHealth()
         do {
             // Alerts and detector state are still saved; only the sample history waits for space.
             if !historyPaused { try await store.write(batch) }
@@ -321,6 +330,49 @@ actor Monitor {
         } catch {
             log.error("prune failed: \(error)")
         }
+    }
+
+    // MARK: Health
+
+    func setSizing(_ sizing: SizingState, setAside: Int) async {
+        appHealth.sizing = sizing
+        setAsideFolders = setAside
+        engine.sizingPaused = appHealth.sizingPaused
+        await saveHealth()
+    }
+
+    func setFullDiskAccess(_ granted: Bool) async {
+        appHealth.fullDiskAccess = granted
+        await saveHealth()
+    }
+
+    func setNotificationsAllowed(_ allowed: Bool) async {
+        appHealth.notificationsAllowed = allowed
+        await saveHealth()
+    }
+
+    private func saveHealth() async {
+        guard let store, appHealth != savedHealth else { return }
+        let health = appHealth
+        savedHealth = health
+        do {
+            let value = String(decoding: try JSONEncoder().encode(health), as: UTF8.self)
+            try await store.setState(AppHealthState.stateKey, value)
+        } catch {
+            if savedHealth == health { savedHealth = nil }
+            log.error("saving health failed: \(error)")
+        }
+    }
+
+    private func healthNotes(now: TimeInterval) -> [HealthCheck] {
+        let input = HealthInput(
+            now: now, app: .running(since: startedAt), lastWake: SystemState.lastWake(),
+            lastMemorySample: engine.latestMemory?.time, lastDiskSample: engine.latestDisk?.time,
+            diskAvailableBytes: engine.latestDisk?.availableBytes, lastMeasurement: engine.lastMeasured,
+            lastEvents: lastEvents, state: appHealth, setAsideFolders: setAsideFolders,
+            // The database itself is `rochectl doctor`'s job, and `storageError` covers it here.
+            database: DatabaseHealth(exists: true))
+        return Health.evaluate(input).menuAttention
     }
 
     private func publish() async {
@@ -359,7 +411,8 @@ actor Monitor {
             recentAlerts: recentAlerts,
             snoozedUntil: engine.snoozedUntil.values.max().flatMap { $0 > now ? $0 : nil },
             freeHistory: engine.diskHistory(window: 6 * 3600),
-            storageError: storageError
+            storageError: storageError,
+            health: healthNotes(now: now)
         )
     }
 

@@ -28,8 +28,10 @@ public enum HealthInspector {
             // Events are counted by the hour, so the latest may be as late as the end of that hour.
             input.lastEvents = try await store.latestEventHour().map { min($0 + 3600, now) }
             let state = try await store.allState()
-            input.state = decode(AppHealthState.self, state[AppHealthState.stateKey]) ?? AppHealthState()
-            if var quarantine = decode(SizingQuarantine.self, state["sizing.quarantine"]) {
+            input.state = AppHealthState.decode(state[AppHealthState.stateKey]) ?? AppHealthState()
+            if let json = state["sizing.quarantine"],
+                var quarantine = try? JSONDecoder().decode(SizingQuarantine.self, from: Data(json.utf8))
+            {
                 quarantine.expire(now: now)
                 input.setAsideFolders = quarantine.paths.count
             }
@@ -44,9 +46,5 @@ public enum HealthInspector {
                 now: now, app: appStatus ?? .notRunning, lastWake: lastWake,
                 database: DatabaseHealth(exists: true, error: "\(error)"))
         }
-    }
-
-    private static func decode<T: Decodable>(_ type: T.Type, _ json: String?) -> T? {
-        json.flatMap { try? JSONDecoder().decode(type, from: Data($0.utf8)) }
     }
 }
