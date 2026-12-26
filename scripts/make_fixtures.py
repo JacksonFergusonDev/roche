@@ -109,6 +109,30 @@ def thrashing_synthetic() -> Iterator[Record]:
             )
 
 
+def thrashing_restarts() -> Iterator[Record]:
+    """Swapping that stops long enough to end an episode and then starts again, so each burst is its own episode.
+    Bursts at 1, 8 and 15 minutes with Floorp on top, the last lasting six minutes, then one at 25 minutes where rustc
+    has taken over."""
+    rng = random.Random(6)
+    bursts = [(1, 3), (8, 10), (15, 21), (25, 27)]
+    for step in range(0, 32 * 60, 5):
+        t = T0 + step
+        minute = step / 60
+        heavy = any(start <= minute < end for start, end in bursts)
+        pressure = 2 if heavy else 1
+        swap = rng.uniform(50 * MB, 80 * MB) if heavy else rng.uniform(0, 1 * MB)
+        if step % 10 == 0:
+            rustc = 14 * GIB if minute >= 24 else 1 * GIB
+            yield apps(
+                t,
+                [
+                    group("Floorp", 12 * GIB, pid=20),
+                    group("rustc", rustc, bundle=False, pid=21),
+                ],
+            )
+        yield memory(t, pressure, swap, rng)
+
+
 def flapping_pressure() -> Iterator[Record]:
     """Ten minutes of short swap bursts that must not count as thrashing, then an episode whose pressure and
     swap traffic flap every 30 seconds for twenty minutes, then a calm stretch long enough to end it."""
@@ -183,6 +207,7 @@ def disk_deletion_during_fill() -> Iterator[Record]:
 CASES = {
     "thrashing-synthetic": thrashing_synthetic,
     "flapping-pressure": flapping_pressure,
+    "thrashing-restarts": thrashing_restarts,
     "disk-slow-fill": disk_slow_fill,
     "disk-download-spike": disk_download_spike,
     "disk-deletion-during-fill": disk_deletion_during_fill,

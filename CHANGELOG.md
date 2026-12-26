@@ -4,6 +4,7 @@ What changed in each release of Roche, for people using it. Add entries under Un
 
 ## Unreleased
 
+- `rochectl backtest` replays your recorded history and shows how often Roche would alert, how much warning you would get and what it would miss, so you can compare thresholds.
 - `rochectl status`, `disk`, `alerts` and `memory` never change the database, and `prune` leaves a database from another version of Roche alone.
 - Roche uses much less CPU while lots of files are changing, such as during a big build.
 - Roche no longer stops measuring folders for an hour at a time when something else it does is using the CPU, such as keeping up with a burst of file changes.

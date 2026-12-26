@@ -10,6 +10,7 @@ Notes for working on Roche. [SPEC.md](../SPEC.md) is the build contract.
 - [Decisions](decisions/): one file per decision SPEC.md left open, with the reasoning.
   - [Thrashing thresholds](decisions/thresholds.md)
   - [Disk forecast robustness](decisions/disk-forecast.md)
+  - [Judging alert rules on recorded history](decisions/backtest.md)
   - [Naming deviations](decisions/naming.md)
   - [App shell](decisions/app-shell.md)
   - [Bucket depth rules](decisions/bucketing.md)
