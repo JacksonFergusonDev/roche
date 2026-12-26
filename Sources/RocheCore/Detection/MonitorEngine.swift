@@ -33,8 +33,8 @@ public struct MonitorEngine: Sendable {
     private var bucketHistory: [BucketSize] = []
     /// When a folder was last measured, for saying so when measuring has fallen behind.
     public private(set) var lastMeasured: TimeInterval?
-    /// Whether folder measuring is paused or stopped. The app sets this.
-    public var sizingPaused = false
+    /// Whether folder measuring is too far behind to explain a drop (`BucketTracker.isBehind`). The app sets this.
+    public var behind = false
     private var thrashingNotice: (time: TimeInterval, topKey: String?)?
     private var diskNotice: DiskMemory?
     private var criticalDisk = CriticalDiskNotice()
@@ -203,7 +203,7 @@ public struct MonitorEngine: Sendable {
     }
 
     public func growthReport(window: TimeInterval, now: TimeInterval) -> GrowthReport {
-        noted(GrowthReport.compute(window: window, now: now, sizes: bucketHistory, disk: diskHistory), now: now)
+        noted(GrowthReport.compute(window: window, now: now, sizes: bucketHistory, disk: diskHistory))
     }
 
     public func cacheUsage(window: TimeInterval, now: TimeInterval, catalog: CacheCatalog) -> [CacheUsage] {
@@ -211,13 +211,13 @@ public struct MonitorEngine: Sendable {
     }
 
     public func bestGrowthReport(now: TimeInterval) -> GrowthReport {
-        noted(GrowthReport.best(now: now, sizes: bucketHistory, disk: diskHistory), now: now)
+        noted(GrowthReport.best(now: now, sizes: bucketHistory, disk: diskHistory))
     }
 
-    /// `report` marked with whether folder measurements were recent enough at `now` to explain it.
-    public func noted(_ report: GrowthReport, now: TimeInterval) -> GrowthReport {
+    /// `report` marked with whether folder measuring was keeping up well enough to explain it.
+    public func noted(_ report: GrowthReport) -> GrowthReport {
         var report = report
-        report.noteMeasurements(last: lastMeasured, now: now, paused: sizingPaused)
+        report.unmeasured = behind
         return report
     }
 

@@ -10,15 +10,17 @@ One pure evaluation, `Health.evaluate` in RocheCore, turns stored history and st
 | --- | --- |
 | App | Not running (the only problem reported then, besides the database's own) |
 | Memory and disk readings | Older than 5 minutes |
-| Folder measurements | Older than 30 minutes while file events keep arriving; only a notice while paused or stopped, which have their own checks |
-| Pause, stuck folders | Folder measuring paused (CPU, battery, Low Power Mode, heat), folders set aside, or measuring stopped |
+| Folder measurements | Behind (see below). A problem that suggests reopening Roche only with no pause, no stop and no walk in progress; otherwise a notice |
+| Pause, stuck folders | Folder measuring paused (battery, Low Power Mode and heat are notices; a CPU pause is a problem once behind), folders set aside, or measuring stopped |
 | Full Disk Access, notifications, history | Off, off, or paused under 1 GB free |
 | Database (`rochectl` only, except size) | Over 100 MB, failing `PRAGMA quick_check`, or a different schema version |
 
-Nothing is overdue until the Mac has been awake and the app running that long (`kern.waketime` and the process start time), and measurements get 30 minutes to catch up after a pause.
+Nothing is overdue until the Mac has been awake and the app running that long (`kern.waketime` and the process start time).
 
-Disk alerts, the menu and `rochectl disk` say Roche hasn't measured folders recently, instead of that it couldn't find what used the space, when the newest measurement is over 30 minutes old, or over 10 while measuring is paused.
+## Behind
+
+The age of the newest measurement says little. On an idle night one slow folder walks for many passes with nothing else to finish, and during a storm one trivial folder can be measured while the busy ones wait. So a changed folder is waiting from the later of when it changed and when it was due again, counting only awake time, and Roche is behind when folders that have waited over 30 minutes hold at least 1,000 events and at least half of all pending events (`BucketTracker.isBehind`). Disk alerts, the menu and `rochectl disk` use the same flag to say Roche hasn't measured folders recently, instead of that it couldn't find what used the space. A database from a build that doesn't record the flag falls back to 1,000 events in the last half hour or so with nothing measured in 30 minutes.
 
 ## State
 
-The app saves what only it knows (pause, stuck walks, Full Disk Access, notifications, paused history) as JSON under `health.app` in the `state` table, only when it changes. `rochectl doctor` opens the database read-only, so it never creates or migrates it. A database from a build without this key skips the checks it can't answer. Notification status is rechecked when you open the menu or Settings, and hourly.
+The app saves what only it knows (pause, when it fell behind and whether a walk is in progress, stuck walks, Full Disk Access, notifications, paused history) as JSON under `health.app` in the `state` table, only when it changes. `rochectl doctor` opens the database read-only, so it never creates or migrates it. A database from a build without this key skips the checks it can't answer. Notification status is rechecked when you open the menu or Settings, and hourly.

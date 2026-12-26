@@ -139,7 +139,7 @@ struct OverviewSection: View {
 
             SectionTitle(text: "Disk")
             DiskHeadline(snapshot: snapshot)
-            GrowthList(report: snapshot.growth, limit: 3)
+            GrowthList(report: snapshot.growth, limit: 3, notedElsewhere: snapshot.notesFolderGrowth)
 
             if !snapshot.recentAlerts.isEmpty {
                 SectionTitle(text: "Recent alerts")
@@ -246,6 +246,7 @@ struct AppIcon: View {
 struct GrowthList: View {
     var report: GrowthReport?
     var limit: Int
+    var notedElsewhere: Bool
 
     var body: some View {
         let growing = report?.meaningful.prefix(limit) ?? []
@@ -260,16 +261,18 @@ struct GrowthList: View {
             }
             .help(BucketNaming.abbreviate(bucket.path))
         }
-        if let report { GrowthCaption(report: report) }
+        if let report { GrowthCaption(report: report, notedElsewhere: notedElsewhere) }
     }
 }
 
 /// How much of the drop in free space the listed folders account for.
 struct GrowthCaption: View {
     var report: GrowthReport
+    /// Whether the menu's health note already says why folder growth may be missing.
+    var notedElsewhere: Bool
 
     var body: some View {
-        let text = report.summary(namingFolders: false).joined(separator: " ")
+        let text = report.summary(namingFolders: false, notedElsewhere: notedElsewhere).joined(separator: " ")
         if !text.isEmpty {
             Text(text).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
@@ -363,7 +366,7 @@ struct DiskSection: View {
                 if report.meaningful.isEmpty {
                     Text("No folder growth measured yet.").font(.callout).foregroundStyle(.secondary)
                 }
-                GrowthCaption(report: report)
+                GrowthCaption(report: report, notedElsewhere: snapshot.notesFolderGrowth)
                 if !model.fullDiskAccess && model.showFullDiskAccessHint {
                     Notice(
                         text:

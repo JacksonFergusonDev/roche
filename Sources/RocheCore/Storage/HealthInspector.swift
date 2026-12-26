@@ -13,6 +13,7 @@ public enum HealthInspector {
         guard FileManager.default.fileExists(atPath: url.path) else { return input }
         input.database.exists = true
         input.historyRead = false
+        input.fromDatabase = true
 
         /// Keeps the first failure; what was gathered before it still counts.
         func failed(_ error: any Error) {
@@ -53,8 +54,7 @@ public enum HealthInspector {
                 input.app = fresh ? .running(since: nil) : .notRunning
             }
             input.lastMeasurement = try await store.latestMeasurementTime()
-            // Events are counted by the hour, so the latest may be as late as the end of that hour.
-            input.lastEvents = try await store.latestEventHour().map { min($0 + 3600, now) }
+            input.recentEvents = try await store.eventCount(since: now - BucketTracker.behindAfter)
             let state = try await store.allState()
             input.state = AppHealthState.decode(state[AppHealthState.stateKey]) ?? AppHealthState()
             if let json = state["sizing.quarantine"],

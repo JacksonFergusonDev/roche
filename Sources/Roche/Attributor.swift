@@ -36,6 +36,9 @@ actor Attributor {
     private var quarantine = SizingQuarantine()
     private var passRunning = false
     private var sizingState = SizingState()
+    private let startedAt = Date().timeIntervalSince1970
+    /// When a pass last measured or walked a folder.
+    private var lastProgress: TimeInterval = 0
 
     init(monitor: Monitor, heartbeat: Heartbeat) {
         self.monitor = monitor
@@ -165,7 +168,14 @@ actor Attributor {
     }
 
     private func reportSizing(pause: SizingPause?) async {
-        if sizingState.pause != nil, pause == nil { sizingState.resumed = Date().timeIntervalSince1970 }
+        let now = Date().timeIntervalSince1970
+        let behind = tracker.isBehind(now: now, awakeSince: max(startedAt, SystemState.lastWake() ?? 0)) {
+            quarantine.covers($0) || access.wouldPrompt($0)
+        }
+        // Both stay put while nothing changes, so the state is rarely written.
+        sizingState.backlog = Backlog(
+            since: behind ? sizingState.backlog?.since ?? now : nil,
+            progressing: behind && now - lastProgress <= 10 * 60)
         sizingState.pause = pause
         sizingState.stuckWalks = abandoned
         sizingState.stopped = abandoned >= maximumAbandoned
@@ -224,6 +234,7 @@ actor Attributor {
             return []
         }
         walks = outcome.unfinished
+        if !walks.isEmpty || !outcome.finished.isEmpty { lastProgress = now }
         if let deferred = outcome.deferredQuick { deferredQuick.insert(deferred) }
         let results = outcome.finished.map { finish($0, now: now) }
         log.debug(

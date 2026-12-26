@@ -11,9 +11,10 @@ import Testing
     func healthy() -> HealthInput {
         HealthInput(
             now: now, app: .running(since: now - 86_400), lastMemorySample: now - 30, lastDiskSample: now - 30,
-            diskAvailableBytes: 100_000_000_000, lastMeasurement: now - 60, lastEvents: now,
+            diskAvailableBytes: 100_000_000_000, lastMeasurement: now - 60,
             state: AppHealthState(
-                sizing: SizingState(), fullDiskAccess: true, notificationsAllowed: true, historyPaused: false),
+                sizing: SizingState(backlog: Backlog()), fullDiskAccess: true, notificationsAllowed: true,
+                historyPaused: false),
             database: DatabaseHealth(
                 exists: true, bytes: 40_000_000, schemaVersion: Store.latestSchemaVersion, integrityProblems: []))
     }
@@ -50,6 +51,7 @@ import Testing
             input.lastMemorySample = now - 8 * 3600
             input.lastDiskSample = nil
             input.lastMeasurement = now - 8 * 3600
+            input.state.sizing = SizingState(backlog: Backlog(since: now - 3600))
         }
         for woke in [true, false] {
             var input = healthy()
@@ -76,55 +78,82 @@ import Testing
             } == .problem)
     }
 
-    @Test func eventsArrivingWithNothingMeasuredIsAProblem() {
-        #expect(severity(.folderMeasurements) { $0.lastMeasurement = now - 1800 } == .ok)
-        #expect(severity(.folderMeasurements) { $0.lastMeasurement = now - 1801 } == .problem)
-        #expect(severity(.folderMeasurements) { $0.lastMeasurement = nil } == .problem)
-        // Without events there may be nothing to measure.
-        #expect(
-            severity(.folderMeasurements) {
-                $0.lastMeasurement = now - 7200; $0.lastEvents = now - 1801
-            } == .ok)
-        #expect(
-            severity(.folderMeasurements) {
-                $0.lastMeasurement = now - 7200; $0.lastEvents = nil
-            } == .ok)
+    func behind(pause: SizingPause? = nil, progressing: Bool = false) -> HealthInput {
         var input = healthy()
-        input.lastMeasurement = now - 7200
-        #expect(
-            check(input, .folderMeasurements)?.message
-                == "Roche hasn't measured folders for about 2 hours, so it can't say what's using your disk.")
+        input.state.sizing = SizingState(
+            pause: pause, backlog: Backlog(since: now - 600, progressing: progressing))
+        return input
     }
 
-    @Test(arguments: SizingPause.allCases)
-    func aPauseIsANoticeAndExplainsStaleMeasurements(pause: SizingPause) {
+    @Test func behindWithNothingToExplainItIsAProblemWithARestart() {
+        let input = behind()
+        #expect(check(input, .folderMeasurements)?.severity == .problem)
+        #expect(check(input, .folderMeasurements)?.action == "Quit Roche and open it again.")
+        // A walk in progress will get there, so there's nothing to do.
+        let walking = behind(progressing: true)
+        #expect(check(walking, .folderMeasurements)?.severity == .notice)
+        #expect(check(walking, .folderMeasurements)?.action == nil)
+    }
+
+    @Test func keepingUpIsFineHoweverOldTheNewestMeasurement() {
         var input = healthy()
-        input.state.sizing = SizingState(pause: pause)
-        input.lastMeasurement = now - 7200
-        #expect(check(input, .sizingPause)?.severity == .notice)
+        input.lastMeasurement = now - 8 * 3600
+        input.recentEvents = 1_000_000
+        #expect(Health.evaluate(input).status == .ok)
+    }
+
+    @Test(arguments: [SizingPause.lowBattery, .lowPowerMode, .heat])
+    func powerAndHeatPausesAreNotices(pause: SizingPause) {
+        let input = behind(pause: pause)
         #expect(check(input, .sizingPause)?.message == "Folder measuring is paused because \(pause.reason).")
-        #expect(check(input, .folderMeasurements)?.severity == .notice)
         #expect(Health.evaluate(input).status == .notice)
-        #expect(Health.evaluate(input).menuAttention.map(\.id) == [.sizingPause, .folderMeasurements])
+        #expect(check(input, .folderMeasurements)?.action == nil)
     }
 
-    @Test func measuringGetsTimeToCatchUpAfterAPause() {
-        func after(_ seconds: TimeInterval) -> HealthSeverity? {
-            severity(.folderMeasurements) {
-                $0.lastMeasurement = now - 3600
-                $0.state.sizing = SizingState(resumed: now - seconds)
-            }
+    @Test func aCPUPauseIsANoticeUntilRocheFallsBehind() {
+        var input = healthy()
+        input.state.sizing = SizingState(pause: .cpu, backlog: Backlog())
+        #expect(check(input, .sizingPause)?.severity == .notice)
+        // An event storm under the pause, as in the gaps of 2026-12-25.
+        let storm = behind(pause: .cpu)
+        #expect(check(storm, .sizingPause)?.severity == .problem)
+        #expect(
+            check(storm, .sizingPause)?.message
+                == "Roche paused folder measuring for up to an hour to limit its own CPU use, so it can't say what's using your disk."
+        )
+        #expect(check(storm, .folderMeasurements)?.severity == .notice)
+        #expect(Health.evaluate(storm).menuAttention.map(\.id) == [.sizingPause, .folderMeasurements])
+    }
+
+    @Test func aDatabaseThatDoesNotSayNeedsManyEventsAndNothingMeasured() {
+        func severity(events: Int, age: TimeInterval?) -> HealthSeverity? {
+            var input = healthy()
+            input.state.sizing = nil
+            input.recentEvents = events
+            input.lastMeasurement = age.map { now - $0 }
+            return check(input, .folderMeasurements)?.severity
         }
-        #expect(after(1800) == .ok)
-        #expect(after(1801) == .problem)
+        #expect(severity(events: 999, age: 7200) == .ok)
+        #expect(severity(events: 1000, age: 1800) == .ok)
+        #expect(severity(events: 1000, age: 1801) == .problem)
+        #expect(severity(events: 1000, age: nil) == .problem)
+    }
+
+    @Test func lowDiskDoesNotHideWhatTheAppCanStillSee() {
+        var input = behind()
+        input.state.historyPaused = true
+        input.lastMemorySample = now - 3600
+        #expect(check(input, .folderMeasurements)?.severity == .problem)
+        #expect(check(input, .memorySamples)?.severity == .problem)
+        input.fromDatabase = true
+        #expect(Health.evaluate(input).attention.map(\.id) == [.history])
     }
 
     @Test func stuckFoldersAndStoppedMeasuring() {
         #expect(severity(.stuckFolders) { $0.setAsideFolders = 0 } == .ok)
         #expect(severity(.stuckFolders) { $0.setAsideFolders = 1 } == .notice)
         var input = healthy()
-        input.state.sizing = SizingState(stuckWalks: 3, stopped: true)
-        input.lastMeasurement = now - 7200
+        input.state.sizing = SizingState(backlog: Backlog(since: now - 600), stuckWalks: 3, stopped: true)
         #expect(check(input, .stuckFolders)?.severity == .problem)
         #expect(check(input, .folderMeasurements)?.severity == .notice)
         #expect(Health.evaluate(input).menuAttention.first?.id == .stuckFolders)
@@ -155,6 +184,7 @@ import Testing
 
     @Test func pausedHistoryReplacesTheStaleChecks() {
         var input = healthy()
+        input.fromDatabase = true
         input.state.historyPaused = true
         input.lastMemorySample = now - 3600
         input.lastDiskSample = now - 3600
@@ -315,7 +345,8 @@ import Testing
         #expect(input.lastMemorySample == nil)
         #expect(input.diskAvailableBytes == 5)
         #expect(input.lastMeasurement == now - 7200)
-        #expect(input.lastEvents == now)
+        #expect(input.recentEvents == 2)
+        #expect(input.fromDatabase)
         #expect(input.state.sizing?.pause == .heat)
         #expect(input.state.fullDiskAccess == false)
         #expect(input.setAsideFolders == 1)
@@ -325,5 +356,70 @@ import Testing
         #expect(known.app == .notRunning)
         let reader = try Store(readingOnly: url)
         await #expect(throws: (any Error).self) { try await reader.setState("a", "b") }
+    }
+}
+
+/// Situations from real history, run through the tracker that decides whether Roche is behind.
+@Suite struct BacklogTests {
+    let now: TimeInterval = 1_000_000
+
+    /// A folder last sized `sized` seconds ago that took `took` seconds, with `events` since, the first `changed`
+    /// seconds ago.
+    func add(
+        _ tracker: inout BucketTracker, _ path: String, sized: TimeInterval?, took: TimeInterval = 0.01,
+        events: Int, changed: TimeInterval
+    ) {
+        if let sized { tracker.sized(path, at: now - sized, elapsed: took) }
+        tracker.record(events: [path: events], at: now - changed)
+    }
+
+    @Test func anIdleNightWithOneSlowWalkIsNotBehind() {
+        var tracker = BucketTracker()
+        // A large folder due long ago, still being walked a slice at a time, with little happening in it.
+        add(&tracker, "/slow", sized: 10 * 3600, took: 20, events: 300, changed: 9 * 3600)
+        for i in 0..<20 { add(&tracker, "/quick/\(i)", sized: 120, events: 10, changed: 60) }
+        #expect(!tracker.isBehind(now: now, awakeSince: now - 86_400))
+    }
+
+    @Test func oneTrivialMeasurementDoesNotHideBusyFoldersWaiting() {
+        var tracker = BucketTracker()
+        add(&tracker, "/trivial", sized: 10, events: 1, changed: 5)
+        add(&tracker, "/build/a", sized: 7200, events: 40_000, changed: 7000)
+        add(&tracker, "/build/b", sized: nil, events: 20_000, changed: 3600)
+        #expect(tracker.isBehind(now: now, awakeSince: now - 86_400))
+        // Measuring them catches up.
+        tracker.sized("/build/a", at: now, elapsed: 1)
+        tracker.sized("/build/b", at: now, elapsed: 1)
+        #expect(!tracker.isBehind(now: now, awakeSince: now - 86_400))
+    }
+
+    @Test func waitingIsCountedFromWhenAFolderIsDueAndWhileAwake() {
+        var tracker = BucketTracker()
+        // Due again five minutes after its last sizing, so half an hour late at 35 minutes.
+        add(&tracker, "/a", sized: 35 * 60, events: 5000, changed: 34 * 60)
+        #expect(!tracker.isBehind(now: now, awakeSince: nil))
+        #expect(tracker.isBehind(now: now + 1, awakeSince: nil))
+        // A night asleep doesn't count.
+        #expect(!tracker.isBehind(now: now + 8 * 3600, awakeSince: now + 8 * 3600 - 60))
+    }
+
+    @Test func behindNeedsManyEventsAndHalfOfThem() {
+        func behind(waiting: Int, others: Int) -> Bool {
+            var tracker = BucketTracker()
+            add(&tracker, "/waiting", sized: 7200, events: waiting, changed: 7000)
+            if others > 0 { add(&tracker, "/fresh", sized: 60, events: others, changed: 30) }
+            return tracker.isBehind(now: now, awakeSince: nil)
+        }
+        #expect(!behind(waiting: 999, others: 0))
+        #expect(behind(waiting: 1000, others: 1000))
+        #expect(!behind(waiting: 1000, others: 1001))
+    }
+
+    @Test func foldersRocheWillNotSizeDoNotCountAndEventsRestoredFromTheDatabaseDo() {
+        var tracker = BucketTracker()
+        let hour = (now / 3600).rounded(.down) * 3600 - 7200
+        tracker.restore([], events: [BucketEventCount(hour: hour, path: "/a", events: 5000)])
+        #expect(tracker.isBehind(now: now, awakeSince: nil))
+        #expect(!tracker.isBehind(now: now, awakeSince: nil) { $0 == "/a" })
     }
 }

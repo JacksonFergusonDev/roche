@@ -28,6 +28,13 @@ struct MonitorSnapshot: Sendable {
     var storageError: String?
     /// What the menu's note says is keeping Roche from seeing everything, the most serious first. Empty when healthy.
     var health: [HealthCheck] = []
+    /// Whether the line the menu shows from `health` is about folder measuring.
+    var notesFolderGrowth: Bool {
+        switch health.first?.id {
+        case .folderMeasurements, .sizingPause, .stuckFolders: true
+        default: false
+        }
+    }
 
     var isAlerting: Bool { memoryStatus == .thrashing || !diskReasons.isEmpty }
 }
@@ -64,7 +71,6 @@ actor Monitor {
     private var appHealth = AppHealthState()
     private var savedHealth: AppHealthState?
     private var setAsideFolders = 0
-    private var lastEvents: TimeInterval?
 
     private let onSnapshot: @Sendable (MonitorSnapshot) async -> Void
     private let onAlert: @Sendable (Alert) async -> Bool
@@ -236,7 +242,6 @@ actor Monitor {
         engine.ingest(bucketSizes)
         if !bucketSizes.isEmpty { cachedGrowth = nil }
         if let snapshots { engine.ingest(snapshots) }
-        if !events.isEmpty { lastEvents = Date().timeIntervalSince1970 }
         pending.bucketSizes += bucketSizes
         pending.bucketEvents += events
         if let snapshots { pending.snapshots.append(snapshots) }
@@ -337,7 +342,7 @@ actor Monitor {
     func setSizing(_ sizing: SizingState, setAside: Int) async {
         appHealth.sizing = sizing
         setAsideFolders = setAside
-        engine.sizingPaused = appHealth.sizingPaused
+        engine.behind = sizing.backlog?.since != nil
         await saveHealth()
     }
 
@@ -369,7 +374,7 @@ actor Monitor {
             now: now, app: .running(since: startedAt), lastWake: SystemState.lastWake(),
             lastMemorySample: engine.latestMemory?.time, lastDiskSample: engine.latestDisk?.time,
             diskAvailableBytes: engine.latestDisk?.availableBytes, lastMeasurement: engine.lastMeasured,
-            lastEvents: lastEvents, state: appHealth, setAsideFolders: setAsideFolders,
+            state: appHealth, setAsideFolders: setAsideFolders,
             // The database itself is `rochectl doctor`'s job, and `storageError` covers it here.
             database: DatabaseHealth(exists: true))
         return Health.evaluate(input).menuAttention
@@ -405,7 +410,7 @@ actor Monitor {
             diskState: engine.disk.state,
             diskReason: engine.disk.reason,
             diskReasons: engine.currentDiskReasons,
-            growth: engine.noted(report, now: now),
+            growth: engine.noted(report),
             caches: caches,
             snapshotCount: engine.snapshotCount,
             recentAlerts: recentAlerts,

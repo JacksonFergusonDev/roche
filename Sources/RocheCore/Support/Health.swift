@@ -51,20 +51,33 @@ public enum SizingPause: String, Codable, Sendable, CaseIterable {
     }
 }
 
+/// Whether measuring has fallen behind (`BucketTracker.isBehind`).
+public struct Backlog: Codable, Sendable, Equatable {
+    /// When it fell behind, nil while it's keeping up.
+    public var since: TimeInterval?
+    /// While behind, whether a folder has been measured or walked in the last few minutes.
+    public var progressing: Bool
+
+    public init(since: TimeInterval? = nil, progressing: Bool = false) {
+        self.since = since
+        self.progressing = progressing
+    }
+}
+
 public struct SizingState: Codable, Sendable, Equatable {
     public var pause: SizingPause?
-    /// When the last pause ended. Measurements get time to catch up after it.
-    public var resumed: TimeInterval?
+    /// Nil in state saved by a version that didn't track it.
+    public var backlog: Backlog?
     /// Walks abandoned as stuck since the app started.
     public var stuckWalks: Int
     /// Whether measuring stopped until a restart because too many walks got stuck.
     public var stopped: Bool
 
     public init(
-        pause: SizingPause? = nil, resumed: TimeInterval? = nil, stuckWalks: Int = 0, stopped: Bool = false
+        pause: SizingPause? = nil, backlog: Backlog? = nil, stuckWalks: Int = 0, stopped: Bool = false
     ) {
         self.pause = pause
-        self.resumed = resumed
+        self.backlog = backlog
         self.stuckWalks = stuckWalks
         self.stopped = stopped
     }
@@ -80,8 +93,13 @@ public struct AppHealthState: Codable, Sendable, Equatable {
     public var notificationsAllowed: Bool?
     public var historyPaused: Bool?
 
-    /// Whether folder measuring was paused or stopped when the app last said.
-    public var sizingPaused: Bool { sizing.map { $0.pause != nil || $0.stopped } ?? false }
+    /// Whether folder measuring is too far behind to say what's using the disk: what the app last said, or, for a
+    /// database that doesn't say, many recent file events with nothing measured since.
+    public func isBehind(lastMeasurement: TimeInterval?, recentEvents: Int, now: TimeInterval) -> Bool {
+        if let backlog = sizing?.backlog { return backlog.since != nil }
+        return recentEvents >= BucketTracker.behindEvents
+            && (lastMeasurement.map { now - $0 > BucketTracker.behindAfter } ?? true)
+    }
 
     public static func decode(_ json: String?) -> AppHealthState? {
         json.flatMap { try? JSONDecoder().decode(AppHealthState.self, from: Data($0.utf8)) }
@@ -137,19 +155,22 @@ public struct HealthInput: Sendable {
     public var lastDiskSample: TimeInterval?
     public var diskAvailableBytes: UInt64?
     public var lastMeasurement: TimeInterval?
-    /// The latest time file events may have been recorded.
-    public var lastEvents: TimeInterval?
+    /// File events counted in the last half hour or so, for a database that doesn't say whether Roche is behind.
+    public var recentEvents: Int
     public var state: AppHealthState
     /// Folders set aside for a week because measuring them got stuck.
     public var setAsideFolders: Int
     public var database: DatabaseHealth
     /// False when reading failed before the latest samples were in hand, so their absence means nothing.
     public var historyRead = true
+    /// True when this was read from the database, so it stops where saving history stopped. The app's own readings are
+    /// live whether or not they're saved.
+    public var fromDatabase = false
 
     public init(
         now: TimeInterval, app: AppStatus, lastWake: TimeInterval? = nil, lastMemorySample: TimeInterval? = nil,
         lastDiskSample: TimeInterval? = nil, diskAvailableBytes: UInt64? = nil, lastMeasurement: TimeInterval? = nil,
-        lastEvents: TimeInterval? = nil, state: AppHealthState = AppHealthState(), setAsideFolders: Int = 0,
+        recentEvents: Int = 0, state: AppHealthState = AppHealthState(), setAsideFolders: Int = 0,
         database: DatabaseHealth
     ) {
         self.now = now
@@ -159,7 +180,7 @@ public struct HealthInput: Sendable {
         self.lastDiskSample = lastDiskSample
         self.diskAvailableBytes = diskAvailableBytes
         self.lastMeasurement = lastMeasurement
-        self.lastEvents = lastEvents
+        self.recentEvents = recentEvents
         self.state = state
         self.setAsideFolders = setAsideFolders
         self.database = database
@@ -230,8 +251,11 @@ public enum Health {
             ?? (input.diskAvailableBytes.map { $0 < historyFloorBytes } ?? false
                 && !(input.lastMemorySample.map { now - $0 <= samplesStaleAfter } ?? false))
 
+        // What the database stopped recording says nothing about whether it's still being read.
+        let unsaved = historyPaused && input.fromDatabase
+
         func samples(_ id: HealthCheck.ID, _ name: String, _ last: TimeInterval?) -> HealthCheck {
-            if historyPaused { return HealthCheck(id, .ok, "\(name) readings aren't saved while history is paused.") }
+            if unsaved { return HealthCheck(id, .ok, "\(name) readings aren't saved while history is paused.") }
             if let last, now - last <= samplesStaleAfter {
                 return HealthCheck(id, .ok, "\(name) readings are up to date.")
             }
@@ -251,31 +275,40 @@ public enum Health {
         ]
 
         let sizing = state.sizing
-        if let pause = sizing?.pause {
-            checks.append(HealthCheck(.sizingPause, .notice, "Folder measuring is paused because \(pause.reason)."))
-        } else if sizing != nil {
-            checks.append(HealthCheck(.sizingPause, .ok, "Folder measuring isn't paused."))
-        }
-
-        let age = input.lastMeasurement.map { now - $0 }
-        let stale = age.map { $0 > GrowthReport.staleAfter } ?? true
-        let eventsArriving = input.lastEvents.map { now - $0 <= GrowthReport.staleAfter } ?? false
-        let from = [since, sizing?.resumed].compactMap { $0 }.max()
-        if historyPaused {
-            checks.append(
-                HealthCheck(.folderMeasurements, .ok, "Folder sizes aren't saved while history is paused."))
-        } else if stale, eventsArriving, settled(GrowthReport.staleAfter, from: from) {
-            // Paused or stopped measuring has its own check; this one only says what that has cost.
-            let explained = sizing?.pause != nil || sizing?.stopped == true
-            let length = age.map { "for \(Format.duration($0))" } ?? "yet"
+        let behind =
+            !unsaved
+            && state.isBehind(lastMeasurement: input.lastMeasurement, recentEvents: input.recentEvents, now: now)
+        switch sizing?.pause {
+        case .cpu?:
             checks.append(
                 HealthCheck(
-                    .folderMeasurements, explained ? .notice : .problem,
-                    "Roche hasn't measured folders \(length), so it can't say what's using your disk.",
-                    action: explained ? nil : "Quit Roche and open it again."))
+                    .sizingPause, behind ? .problem : .notice,
+                    "Roche paused folder measuring for up to an hour to limit its own CPU use, so it can't say what's using your disk."
+                ))
+        case let pause?:
+            checks.append(HealthCheck(.sizingPause, .notice, "Folder measuring is paused because \(pause.reason)."))
+        case nil where sizing != nil:
+            checks.append(HealthCheck(.sizingPause, .ok, "Folder measuring isn't paused."))
+        case nil: break
+        }
+
+        if unsaved {
+            checks.append(
+                HealthCheck(.folderMeasurements, .ok, "Folder sizes aren't saved while history is paused."))
+        } else if behind, settled(BucketTracker.behindAfter, from: since) {
+            // A pause or a stop has its own check, and a walk in progress will get there. Reopening Roche only helps
+            // when none of those is true.
+            let waiting =
+                sizing?.pause != nil || sizing?.stopped == true || sizing?.backlog?.progressing == true
+            checks.append(
+                HealthCheck(
+                    .folderMeasurements, waiting ? .notice : .problem,
+                    "Roche is behind on measuring folders, so it may not be able to say what's using your disk.",
+                    action: waiting ? nil : "Quit Roche and open it again."))
         } else {
             let message =
-                age.map { "Folders were last measured \(Format.duration($0)) ago." } ?? "No folders measured yet."
+                input.lastMeasurement.map { "Folders were last measured \(Format.duration(now - $0)) ago." }
+                ?? "No folders measured yet."
             checks.append(HealthCheck(.folderMeasurements, .ok, message))
         }
 

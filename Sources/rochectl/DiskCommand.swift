@@ -40,8 +40,12 @@ struct Disk: AsyncParsableCommand {
         let catalog = CacheCatalog(access: FolderAccess.current(), brewCache: Watchlist.resolveBrewCache())
         let caches = CacheUsage.report(sizes: sizes, window: seconds, now: now, catalog: catalog)
         var growth = GrowthReport.compute(window: seconds, now: now, sizes: sizes, disk: disk)
-        let health = AppHealthState.decode(try await store.state(AppHealthState.stateKey))
-        growth.noteMeasurements(last: sizes.map(\.time).max(), now: now, paused: health?.sizingPaused ?? false)
+        let health =
+            AppHealthState.decode(try await store.state(AppHealthState.stateKey))
+            ?? AppHealthState()
+        growth.unmeasured = health.isBehind(
+            lastMeasurement: sizes.map(\.time).max(),
+            recentEvents: try await store.eventCount(since: now - BucketTracker.behindAfter), now: now)
         // Worded from the whole report and naming its folders, so `--top` doesn't change what it says.
         let summary = growth.freeDrop > 0 || growth.unmeasured == true ? growth.summary(namingFolders: true) : []
         let listed = Array(growth.meaningful.prefix(top))

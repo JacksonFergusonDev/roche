@@ -229,10 +229,11 @@ public actor Store {
         try database.prepare("SELECT max(time) FROM bucket_sizes").first { $0.isNull(0) ? nil : $0.double(0) } ?? nil
     }
 
-    /// The start of the latest hour with file events.
-    public func latestEventHour() throws -> TimeInterval? {
-        try database.prepare("SELECT max(hour) FROM fsevent_buckets").first { $0.isNull(0) ? nil : $0.double(0) }
-            ?? nil
+    /// File events counted in the hours that reach past `since`.
+    public func eventCount(since: TimeInterval) throws -> Int {
+        let statement = try database.prepare("SELECT total(events) FROM fsevent_buckets WHERE hour > ?")
+        try statement.bind([.double(since - 3600)])
+        return try statement.first { $0.int(0) } ?? 0
     }
 
     // MARK: Writing
